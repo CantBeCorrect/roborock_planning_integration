@@ -61,6 +61,14 @@ _MAP_PROTOCOLS = {
 }
 
 
+class BrokerUnavailable(HomeAssistantError):
+    """A safe, user-visible reason the native broker could not be used."""
+
+    def __init__(self, status: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 def vacuum_entry(hass: HomeAssistant, entity_id: str) -> er.RegistryEntry:
     entity = er.async_get(hass).async_get(entity_id)
     if (
@@ -133,9 +141,13 @@ class _LocalBroker:
 
     def _active_client(self) -> Any:
         client = self.session._client
-        if not self.session.connected or not _lan_mqtt_peer(client):
-            raise HomeAssistantError(
-                "The native MQTT broker is disconnected or its peer is outside the LAN"
+        if not self.session.connected:
+            raise BrokerUnavailable(
+                "broker_disconnected", "The native MQTT broker is disconnected"
+            )
+        if not _lan_mqtt_peer(client):
+            raise BrokerUnavailable(
+                "broker_outside_lan", "The native MQTT broker peer could not be verified on the LAN"
             )
         return client
 
@@ -145,8 +157,9 @@ class _LocalBroker:
         self._active_client()
         topic = self.channel._subscribe_topic
         if topic not in self.session._client_subscribed_topics:
-            raise HomeAssistantError(
-                "The native vacuum MQTT subscription is unavailable"
+            raise BrokerUnavailable(
+                "broker_subscription_unavailable",
+                "The native vacuum MQTT subscription is unavailable",
             )
         return self.session._listeners.add_callback(
             topic, decoder_callback(self.channel._decoder, callback, LOGGER)

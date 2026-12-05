@@ -7,7 +7,6 @@ All coordinates are in canonical robot millimetres, with grid rows rising in Y.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import floor, isfinite
@@ -168,26 +167,16 @@ def remaining_zones(
         raise ValueError("Use validated robot zone limits and minimum dimensions")
     remaining = coverage.remaining(layout, mode)
     grid = layout.grid
-    rows: dict[int, list[int]] = defaultdict(list)
-    for x, y in remaining:
-        rows[y].append(x)
-
-    spans: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for y, row in rows.items():
-        for start, stop in _runs(row):
-            spans[start, stop].append(y)
-
-    rectangles = []
-    for (x1, x2), ys in spans.items():
-        for y1, y2 in _runs(ys):
-            width, height = (x2 - x1) * grid.step_mm, (y2 - y1) * grid.step_mm
-            if min(width, height) >= minimum_side_mm:
-                size = (x2 - x1) * (y2 - y1)
-                rectangles.append((-size, y1, x1, y2, x2))
-
+    available = set(remaining)
+    minimum_cells = (minimum_side_mm + grid.step_mm - 1) // grid.step_mm
     zones = []
-    covered = 0
-    for negative_size, y1, x1, y2, x2 in sorted(rectangles)[:limit]:
+    for _ in range(limit):
+        if not available:
+            break
+        rectangle = _largest_rectangle(available, grid, minimum_cells)
+        if rectangle is None:
+            break
+        x1, y1, x2, y2 = rectangle
         zones.append(
             (
                 grid.x_mm + x1 * grid.step_mm,
@@ -197,16 +186,34 @@ def remaining_zones(
                 1,
             )
         )
-        covered -= negative_size
-    return RemainingZones(tuple(zones), len(remaining), len(remaining) - covered)
+        available.difference_update(
+            (x, y) for y in range(y1, y2) for x in range(x1, x2)
+        )
+    return RemainingZones(tuple(zones), len(remaining), len(available))
 
 
-def _runs(values: list[int]) -> Iterable[tuple[int, int]]:
-    ordered = sorted(values)
-    start = end = ordered[0]
-    for value in ordered[1:]:
-        if value > end + 1:
-            yield start, end + 1
-            start = value
-        end = value
-    yield start, end + 1
+def _largest_rectangle(cells: set[Cell], grid: Grid, minimum: int):
+    """Find the largest rectangle in a binary mask using row histograms."""
+    heights = [0] * grid.width
+    best = None
+    best_rank = (0, 0, 0)
+    for y in range(grid.height):
+        spans: list[tuple[int, int]] = []
+        for x in range(grid.width + 1):
+            height = 0
+            if x < grid.width:
+                height = heights[x] + 1 if (x, y) in cells else 0
+                heights[x] = height
+            start = x
+            while spans and spans[-1][1] > height:
+                start, previous_height = spans.pop()
+                width = x - start
+                if min(width, previous_height) >= minimum:
+                    bottom = y + 1 - previous_height
+                    rank = (width * previous_height, -bottom, -start)
+                    if rank > best_rank:
+                        best_rank = rank
+                        best = (start, bottom, x, y + 1)
+            if height and (not spans or spans[-1][1] < height):
+                spans.append((start, height))
+    return best

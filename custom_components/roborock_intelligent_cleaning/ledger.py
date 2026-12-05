@@ -44,20 +44,31 @@ def _scope(value: dict[str, Any]) -> dict[str, Any]:
         kind != "zones" and "zones" in value
     ):
         raise vol.Invalid("Scope coordinates do not match the scope type")
-    if "zones" in value:
-        for x1, y1, x2, y2, _ in value["zones"]:
-            if x1 >= x2 or y1 >= y2:
-                raise vol.Invalid("Zone coordinates must be ordered")
     return value
+
+
+def _ordered_zones(zones):
+    for x1, y1, x2, y2, _ in zones:
+        if x1 >= x2 or y1 >= y2:
+            raise vol.Invalid("Zone coordinates must be ordered")
+    return zones
+
+
+_COUNT = vol.All(int, vol.Range(min=0, max=2**31 - 1))
+ZONES_SCHEMA = vol.All(
+    [
+        vol.ExactSequence(
+            [_COUNT, _COUNT, _COUNT, _COUNT, vol.All(int, vol.Range(min=1, max=3))]
+        )
+    ],
+    vol.Length(min=1, max=32),
+    _ordered_zones,
+)
 
 
 def schemas(required: dict, unix_time: Callable) -> dict[str, dict]:
     run_id = vol.Match(r"^[A-Za-z0-9_-]{1,64}$")
     run = {**required, vol.Required("run_id"): run_id}
-    count = vol.All(int, vol.Range(min=0, max=2**31 - 1))
-    zone = vol.ExactSequence(
-        [count, count, count, count, vol.All(int, vol.Range(min=1, max=3))]
-    )
     return {
         "capture_pass": {
             **run,
@@ -68,14 +79,14 @@ def schemas(required: dict, unix_time: Callable) -> dict[str, dict]:
                     vol.Required("kind"): vol.In(
                         ("entire_floor", "segments", "zones", "unknown")
                     ),
-                    vol.Optional("map_flag"): count,
+                    vol.Optional("map_flag"): _COUNT,
                     vol.Optional("map_revision"): vol.Match(r"^[a-f0-9]{64}$"),
                     vol.Optional("segments"): vol.All(
-                        [vol.All(count, vol.Range(min=1))],
+                        [vol.All(_COUNT, vol.Range(min=1))],
                         vol.Length(max=128),
                         vol.Unique(),
                     ),
-                    vol.Optional("zones"): vol.All([zone], vol.Length(max=32)),
+                    vol.Optional("zones"): ZONES_SCHEMA,
                 },
                 _scope,
             ),
@@ -89,6 +100,7 @@ def schemas(required: dict, unix_time: Callable) -> dict[str, dict]:
             ),
         },
         "get_pass_ledger": {**required, vol.Optional("run_id"): run_id},
+        "recheck_pass_history": run,
     }
 
 
@@ -175,10 +187,14 @@ class PassLedger:
         await self.save(*stale, run)
         return run
 
-    async def acknowledge(self, run_id: str, started_at: int) -> dict[str, Any]:
+    async def acknowledge(
+        self, run_id: str, started_at: int, *, cleaning: bool
+    ) -> dict[str, Any]:
         run = self._find(run_id)
         if run.get("started_at") == started_at:
             return run
+        if not cleaning:
+            raise HomeAssistantError("The native vacuum is not reporting cleaning")
         captured_at = run["captured_at"]
         if run["status"] != "prepared" or not captured_at - 2 <= started_at <= min(
             int(time()) + 2, captured_at + 180
@@ -228,6 +244,52 @@ class PassLedger:
             return self._find(run_id)
         return {"runs": list(reversed(self.runs))}
 
+    async def recheck_history(self, run_id: str) -> dict[str, Any]:
+        """Check the original observation window and persist the latest attempt."""
+        run = self._find(run_id)
+        if (
+            run["status"] not in ("awaiting_history", "unverified")
+            or "started_at" not in run
+            or "ended_at" not in run
+            or run.get("end_reason") not in ("ended", "interrupted")
+        ):
+            raise HomeAssistantError(
+                "This pass has no complete observation window to recheck"
+            )
+        result = await self._observe_history(run, timeout=40)
+        updated = {**run, "history_recheck": {**result, "checked_at": int(time())}}
+        if result.get("record") is not None:
+            updated.update(status="unverified", history=result)
+        elif not (run.get("history") or {}).get("record"):
+            updated["history"] = result
+        await self.save(updated)
+        return updated
+
+    async def _observe_history(self, run: dict[str, Any], *, timeout: float) -> dict:
+        try:
+            async with asyncio.timeout(timeout):
+                return await self.client.verify(
+                    run["started_at"], run["ended_at"], run["baseline_ids"]
+                )
+        except TimeoutError:
+            status, reason = "timed_out", "History request timed out"
+        except (HomeAssistantError, RoborockException):
+            status, reason = (
+                "transport_unavailable",
+                "Could not read history over the native local connection",
+            )
+        except (ValueError, TypeError, AttributeError):
+            status, reason = (
+                "invalid_response",
+                "The native history response could not be read",
+            )
+        return {
+            "outcome": "unverified",
+            "scope_verified": False,
+            "history_status": status,
+            "reason": reason,
+        }
+
     def resume(self) -> None:
         for run in self.runs:
             if run["status"] == "awaiting_history":
@@ -250,7 +312,8 @@ class PassLedger:
     async def _reconcile(self, original: dict[str, Any]) -> None:
         run_id = original["run_id"]
         observed = {
-            "reason": "History deadline expired before a unique record could be observed"
+            "history_status": "deadline_expired",
+            "reason": "History deadline expired before a unique record could be observed",
         }
         for delay in _HISTORY_DELAY:
             scheduled = original["history_deadline"] - _HISTORY_DEADLINE + delay
@@ -260,21 +323,25 @@ class PassLedger:
                     min(20, max(0, original["history_deadline"] - time()))
                 ):
                     async with self.lock:
-                        if time() >= original["history_deadline"]:
-                            break
-                        result = await self.client.verify(
-                            original["started_at"],
-                            original["ended_at"],
-                            original["baseline_ids"],
+                        current = next(
+                            (run for run in self.runs if run["run_id"] == run_id), None
                         )
-            except (TimeoutError, RoborockException, HomeAssistantError, ValueError):
+                        if current is None or current["status"] != "awaiting_history":
+                            return
+                        remaining = original["history_deadline"] - time()
+                        if remaining <= 0:
+                            break
+                        result = await self._observe_history(
+                            original, timeout=min(20, remaining)
+                        )
+            except TimeoutError:
                 continue
             observed = result
             if result.get("record") is not None:
                 break
         async with self.lock:
-            current = self._find(run_id)
-            if current["status"] == "awaiting_history":
+            current = next((run for run in self.runs if run["run_id"] == run_id), None)
+            if current is not None and current["status"] == "awaiting_history":
                 await self.save(
                     {**current, "status": "unverified", "history": observed}
                 )

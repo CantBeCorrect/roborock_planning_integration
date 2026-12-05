@@ -18,6 +18,22 @@ When the response says `image_updated: true`, the **Roborock Intelligent Cleanin
 
 ## Browse history and preview the planned area
 
-The **Roborock Intelligent Cleaning run history** selector lists recent records. Selecting a run reads only that run and displays its recorded map in the historical route image entity when the robot has retained a path. Run `roborock_intelligent_cleaning.get_clean_summary` to refresh the list on demand.
+The **Roborock Intelligent Cleaning run history** selector lists recent records. Selecting a run loads its metadata and displays its recorded map when a route is available. The selector's `view_status` attribute reports conditions such as `no_recorded_path`, `broker_disconnected`, or `broker_outside_lan`. Run `roborock_intelligent_cleaning.get_clean_summary` to refresh the list on demand.
 
-The `roborock_intelligent_cleaning.show_planned_area` action previews a requested floor or list of room segments in the **Roborock Intelligent Cleaning planned area** image entity. Supply the verified cached floor name, cleaning mode and a plan key that identifies the displayed request. This action reads the native cache and issues no movement command. The shaded area represents the requested scope. The native robot applies its configured restrictions when it cleans.
+Use **Roborock Intelligent Cleaning preview floor** and **preview room** to browse the named floors and rooms in the native cache. Add both selectors and the **planned area** image to a dashboard. The pickers start with the combined vacuum and mop display and reuse the latest preview's mode.
+
+The `roborock_intelligent_cleaning.show_planned_area` action accepts a cached floor name or `map_flag`, a cleaning mode, and a `plan_key` to identify the request. Use `get_cached_floors` to look up flags and named segments. Omit `segments` and `zones` to preview the entire floor, or supply either room IDs or rectangles. Each rectangle is `[x1, y1, x2, y2, repetitions]` in robot millimetres. Shading and zone outlines show the requested scope. The native robot applies its configured restrictions when it cleans.
+
+## Preview remaining coverage
+
+For live collection, run `roborock_intelligent_cleaning.start_coverage_collection` before cleaning. Choose `vacuum` or `mop` and supply the conservative cleaning radius, position error, zone limit, and minimum zone side in millimetres where applicable. Start the vacuum using your usual controls. The integration observes one run on the active floor and updates the **remaining coverage** image when the run finishes. Use `get_coverage_collection` to see the status and accepted sample count, or `stop_coverage_collection` to preview the samples collected so far.
+
+Live collection uses native V1 telemetry. It requires fresh map frames near the live pose, a steady reported cleaning state and mode, and an increase in the device's reported cleaned area. Mop samples also require a matching point in the robot's mop path. The collector adds a 50 mm alignment allowance to the supplied position error. Gaps remain unobserved, and a model that lacks the required data can finish with `no_samples`. Collection stops when the observed floor or map revision changes. Live observations are held in memory and a Home Assistant restart ends the collection.
+
+The `roborock_intelligent_cleaning.show_remaining_coverage` action accepts a floor's `map_flag` and `map_revision` from the planned area action. Capture them when collecting the evidence. Run the coverage action separately for vacuuming and mopping with samples that have verified positions and active cleaning mode. Each `verified_samples` entry contains `x_mm`, `y_mm`, a conservative cleaning `radius_mm`, and `position_error_mm`. Leave out transit, dock travel, and ambiguous samples. Archived route images alone cannot provide this evidence.
+
+Supply your model's `zone_limit` and `minimum_side_mm`. The **remaining coverage** image shows observed coverage in blue, the remaining eligible floor in green, and suggested rectangles with yellow outlines. The action returns the rectangles and the count of remaining cells outside them. It rejects evidence captured on a different revision. It reads cached data and issues no movement commands.
+
+## Recheck a late history record
+
+Run `roborock_intelligent_cleaning.recheck_pass_history` with the vacuum and the original `run_id`. The action checks history again using the saved start, end and baseline. The ledger records the latest recheck result and time in `history_recheck`, including a match, no match, ambiguous matches, or a read failure. A timestamp match remains diagnostic evidence about an unverified pass.

@@ -52,6 +52,8 @@ def summary_ids(raw: Any) -> list[int]:
 
 def normalize_record(raw: Any, record_id: int) -> dict[str, Any]:
     """Keep record phases and treat absent completion/error fields as unknown."""
+    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
+        raw = raw[0]
     if isinstance(raw, dict):
         phases = [raw]
     elif isinstance(raw, list) and raw and all(isinstance(part, dict) for part in raw):
@@ -129,10 +131,15 @@ def match_record(
         "matches": len(candidates),
     }
     if len(candidates) != 1:
-        return {**result, "reason": "No unique matching new record"}
+        return {
+            **result,
+            "history_status": "multiple_matches" if candidates else "no_match",
+            "reason": "No unique matching new record",
+        }
     record = candidates[0]
     return {
         **result,
+        "history_status": "matched",
         "record": record,
         "record_outcome": record["outcome"],
         "reason": "Matched by time only. Pass identity, floor, scope and mode are unverified.",

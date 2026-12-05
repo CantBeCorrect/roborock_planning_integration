@@ -5,12 +5,20 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import SIGNAL_HISTORICAL_ROUTE, SIGNAL_PLANNED_AREA
+from .const import (
+    SIGNAL_HISTORICAL_ROUTE,
+    SIGNAL_PLANNED_AREA,
+    SIGNAL_REMAINING_COVERAGE,
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(
-        [HistoricalRouteImage(hass, entry), PlannedAreaImage(hass, entry)]
+        [
+            HistoricalRouteImage(hass, entry),
+            PlannedAreaImage(hass, entry),
+            RemainingCoverageImage(hass, entry),
+        ]
     )
 
 
@@ -86,7 +94,25 @@ class PlannedAreaImage(MapSnapshotImage):
                 "plan_key": area.plan_key,
                 "floor": area.floor,
                 "map_flag": area.map_flag,
+                "map_revision": area.map_revision,
+                "mode": area.mode,
                 "segment_ids": list(area.segment_ids),
-                "scope": "entire_floor" if area.entire_floor else "segments",
+                "zones": [list(zone) for zone in area.zones],
+                "scope": area.scope,
             }
+        return None
+
+
+class RemainingCoverageImage(MapSnapshotImage):
+    """Show reported cleaning footprints and the remaining eligible floor."""
+
+    _attr_name = "Roborock Intelligent Cleaning remaining coverage"
+
+    def __init__(self, hass, entry):
+        super().__init__(hass, entry, "coverage_preview", SIGNAL_REMAINING_COVERAGE)
+
+    @property
+    def extra_state_attributes(self):
+        if preview := self.snapshot:
+            return preview.attributes
         return None

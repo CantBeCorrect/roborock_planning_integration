@@ -44,6 +44,11 @@ get_room_mapping:
   description: Read segment IDs and the active map flag without switching maps.
   fields:
     vacuum_entity_id: *id001
+get_cached_floors:
+  name: List cached floors and rooms
+  description: Return cached floor names, map flags, and room names and IDs without switching maps.
+  fields:
+    vacuum_entity_id: *id001
 verify_pass:
   name: Find a history record by pass timestamps
   description: Compare timestamps and baseline IDs. Identity, scope and mode require additional evidence.
@@ -145,15 +150,28 @@ get_pass_ledger:
     run_id:
       selector:
         text: {}
+recheck_pass_history:
+  name: Recheck pass history
+  description: Look for a late history record using the original pass timestamps and baseline.
+  fields:
+    vacuum_entity_id: *id001
+    run_id: *run_id
 show_planned_area:
   name: Show planned cleaning area
-  description: Show an explicitly supplied floor or room selection on a cached map.
+  description: Preview a cached floor, room selection, or list of zone rectangles.
   fields:
     vacuum_entity_id: *id001
     floor:
-      required: true
+      description: Cached floor name. Supply a floor or a map flag.
       selector:
         text: {}
+    map_flag:
+      description: Stable map flag from the list of cached floors.
+      selector:
+        number:
+          min: 0
+          max: 2147483647
+          mode: box
     plan_key:
       required: true
       selector:
@@ -167,6 +185,89 @@ show_planned_area:
             - mop
             - vac_and_mop
     segments:
-      description: Requested room IDs. Omit for a whole-floor plan.
+      description: Requested room IDs. Omit room IDs and zones for a whole-floor plan.
       selector:
         object: {}
+    zones:
+      description: Requested rectangles as lists of x1, y1, x2, y2 in robot millimetres, followed by repetitions.
+      selector:
+        object: {}
+show_remaining_coverage:
+  name: Preview remaining coverage
+  description: Compare verified, mode-attributed cleaning samples with the matching cached floor revision.
+  fields:
+    vacuum_entity_id: *id001
+    map_flag:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 2147483647
+          mode: box
+    map_revision:
+      required: true
+      description: Floor revision captured with the evidence. The planned area action returns this value.
+      selector:
+        text: {}
+    mode: &coverage_mode
+      required: true
+      selector:
+        select:
+          options:
+            - vacuum
+            - mop
+    verified_samples:
+      required: true
+      description: List of samples from the specified mode, each with x_mm, y_mm, radius_mm, and position_error_mm.
+      selector:
+        object: {}
+    zone_limit: &zone_limit
+      required: true
+      description: Maximum number of rectangles supported by your robot, up to five.
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+    minimum_side_mm: &minimum_side_mm
+      required: true
+      description: Minimum supported side length of a rectangle in millimetres.
+      selector:
+        number:
+          min: 1
+          max: 5000
+          mode: box
+start_coverage_collection:
+  name: Start coverage collection
+  description: Observe one run on the active floor and preview coverage when the run finishes.
+  fields:
+    vacuum_entity_id: *id001
+    mode: *coverage_mode
+    radius_mm:
+      required: true
+      description: Conservative active cleaning radius for this mode, in millimetres.
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
+    position_error_mm:
+      required: true
+      description: Estimated localization error in millimetres.
+      selector:
+        number:
+          min: 0
+          max: 500
+          mode: box
+    zone_limit: *zone_limit
+    minimum_side_mm: *minimum_side_mm
+stop_coverage_collection:
+  name: Stop coverage collection
+  description: End live observation and preview the eligible samples collected so far.
+  fields:
+    vacuum_entity_id: *id001
+get_coverage_collection:
+  name: Get coverage collection status
+  description: Read the active floor, mode, collection status, and accepted sample count.
+  fields:
+    vacuum_entity_id: *id001

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.exceptions import HomeAssistantError
 from roborock.data import StatusV2
 
 from .native import NativeTransport
@@ -60,6 +61,7 @@ class HistoryClient:
             return {
                 "outcome": "unverified",
                 "scope_verified": False,
+                "history_status": "too_many_candidates",
                 "reason": "Too many candidate records",
             }
         records = [await self._record(transport, value) for value in relevant]
@@ -93,10 +95,12 @@ class HistoryClient:
             return StatusV2(map_status=raw["map_status"]).current_map
 
         before = await map_flag()
+        if before is None:
+            raise HomeAssistantError("The active Roborock map is unknown")
         ids = room_ids(await transport.read("get_room_mapping", []))
         after = await map_flag()
         if before != after:
-            raise ValueError("Active map changed while reading room IDs")
+            raise HomeAssistantError("The active Roborock map changed or became unknown")
         return {"map_flag": before, "segment_ids": ids, "current_map_only": True}
 
     async def historical_map(self, record_id: int) -> bytes:

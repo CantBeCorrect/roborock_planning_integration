@@ -6,7 +6,6 @@ import hashlib
 import os
 import struct
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -82,8 +81,8 @@ async def probe(
     record_id: int,
     raw: bytes,
     save_raw: bool,
-    show_image: Callable[[HistoricalRoute], None] | None = None,
-) -> dict[str, Any]:
+    show_image: bool = False,
+) -> tuple[dict[str, Any], HistoricalRoute | None]:
     digest = hashlib.sha256(raw).hexdigest()
     result = {
         "record_id": record_id,
@@ -91,7 +90,7 @@ async def probe(
         "sha256": digest,
         "parsed": False,
     }
-    if show_image is not None:
+    if show_image:
         result["image_updated"] = False
     if save_raw:
         root = Path(
@@ -110,14 +109,14 @@ async def probe(
         # Use the maintained converter with a separate parser instance and a
         # lower render scale so the live native map cache is unaffected.
         config = MapParserConfig(map_scale=1)
-        if show_image is not None:
+        if show_image:
             config.drawables = [Drawable.CHARGER, Drawable.PATH, Drawable.MOP_PATH]
         converter = MapContentConverter(MapParser(config))
         content = await converter.async_parse_map_content(raw)
         map_data = content.map_data
     except Exception as err:
         result["parse_error_type"] = type(err).__name__
-        return result
+        return result, None
     path_points = sum(map(len, map_data.path.path)) if map_data and map_data.path else 0
     mop_path_points = (
         sum(map(len, map_data.mop_path.path)) if map_data and map_data.mop_path else 0
@@ -129,21 +128,19 @@ async def probe(
         else None,
         segment_ids=sorted(map_data.rooms or {}) if map_data else [],
         parsed=map_data is not None,
-        has_path=path_points > 0,
+        has_path=bool(path_points or mop_path_points),
         path_points=path_points,
         mop_path_points=mop_path_points,
         map_data_type=type(map_data).__name__,
     )
-    if show_image is not None and path_points and content.image_content:
-        show_image(
-            HistoricalRoute(
-                png=content.image_content,
-                record_id=record_id,
-                path_points=path_points,
-                mop_path_points=mop_path_points,
-                map_index=result["map_index"],
-                updated_at=dt_util.utcnow(),
-            )
-        )
+    if show_image and result["has_path"] and content.image_content:
         result["image_updated"] = True
-    return result
+        return result, HistoricalRoute(
+            png=content.image_content,
+            record_id=record_id,
+            path_points=path_points,
+            mop_path_points=mop_path_points,
+            map_index=result["map_index"],
+            updated_at=dt_util.utcnow(),
+        )
+    return result, None

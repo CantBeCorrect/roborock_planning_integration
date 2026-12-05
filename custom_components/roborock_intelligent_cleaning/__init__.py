@@ -17,14 +17,22 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from roborock.exceptions import RoborockException
 
 from .client import HistoryClient
-from .const import CONF_REGISTRY_ID, CONF_VACUUM, DOMAIN, SIGNAL_HISTORICAL_ROUTE
+from .const import (
+    CONF_REGISTRY_ID,
+    CONF_VACUUM,
+    DOMAIN,
+    SIGNAL_HISTORICAL_ROUTE,
+    SIGNAL_PLANNED_AREA,
+    SIGNAL_RUN_HISTORY,
+)
 from .ledger import PassLedger
 from .ledger import schemas as ledger_schemas
 from .map_probe import HistoricalRoute, probe
 from .native import resolve, vacuum_entry
+from .planned_area import PlannedArea, cached_map, render_planned_area
 from .records import MAX_SUMMARY_IDS, timestamp
 
-PLATFORMS = [Platform.SENSOR, Platform.IMAGE]
+PLATFORMS = [Platform.SENSOR, Platform.IMAGE, Platform.SELECT]
 _SERVICE_TIMEOUT = 55
 
 
@@ -38,6 +46,22 @@ class Runtime:
     lock: asyncio.Lock
     ledger: PassLedger
     historical_route: HistoricalRoute | None = None
+    planned_area: PlannedArea | None = None
+    history_ids: tuple[int, ...] = ()
+
+    @callback
+    def publish_route(
+        self, hass: HomeAssistant, entry_id: str, route: HistoricalRoute | None
+    ) -> None:
+        self.historical_route = route
+        async_dispatcher_send(hass, SIGNAL_HISTORICAL_ROUTE.format(entry_id))
+
+    @callback
+    def publish_plan(
+        self, hass: HomeAssistant, entry_id: str, area: PlannedArea | None
+    ) -> None:
+        self.planned_area = area
+        async_dispatcher_send(hass, SIGNAL_PLANNED_AREA.format(entry_id))
 
 
 def _timestamp(value: Any) -> int:
@@ -60,6 +84,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             **record,
             vol.Optional("save_raw", default=False): cv.boolean,
             vol.Optional("show_image", default=False): cv.boolean,
+        },
+        "show_planned_area": {
+            **required,
+            vol.Required("floor"): vol.All(str, vol.Length(min=1, max=64)),
+            vol.Required("plan_key"): vol.All(str, vol.Length(min=1, max=255)),
+            vol.Required("mode"): vol.In(("vacuum", "mop", "vac_and_mop")),
+            vol.Optional("segments"): vol.All(
+                [vol.All(vol.Coerce(int), vol.Range(min=1, max=31))],
+                vol.Length(min=1, max=31),
+            ),
         },
         "verify_pass": {
             **required,
@@ -109,7 +143,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 if call.service == "get_pass_ledger":
                     return runtime.ledger.get(data.get("run_id"))
                 if call.service == "get_clean_summary":
-                    return await client.summary()
+                    summary = await client.summary()
+                    runtime.history_ids = tuple(summary["record_ids"])
+                    async_dispatcher_send(hass, SIGNAL_RUN_HISTORY.format(entry_id))
+                    return summary
                 if call.service == "get_clean_record":
                     return await client.record(data["record_id"])
                 if call.service == "get_clean_detail":
@@ -122,22 +159,38 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     )
                 if call.service == "get_clean_record_map":
                     raw = await client.historical_map(data["record_id"])
-
-                    @callback
-                    def show_image(route: HistoricalRoute) -> None:
-                        runtime.historical_route = route
-                        async_dispatcher_send(
-                            hass, SIGNAL_HISTORICAL_ROUTE.format(entry_id)
-                        )
-
                     return await probe(
                         hass,
                         entry_id,
                         data["record_id"],
                         raw,
                         data["save_raw"],
-                        show_image=show_image if data["show_image"] else None,
+                        show_image=partial(runtime.publish_route, hass, entry_id)
+                        if data["show_image"]
+                        else None,
                     )
+                if call.service == "show_planned_area":
+                    try:
+                        flag, raw = cached_map(client.resolve(), data["floor"])
+                        area = await hass.async_add_executor_job(
+                            render_planned_area,
+                            raw,
+                            flag,
+                            data["floor"],
+                            data["plan_key"],
+                            tuple(data["segments"]) if "segments" in data else None,
+                            data["mode"] != "vacuum",
+                        )
+                    except (HomeAssistantError, AttributeError, IndexError, ValueError):
+                        runtime.publish_plan(hass, entry_id, None)
+                        raise
+                    runtime.publish_plan(hass, entry_id, area)
+                    return {
+                        "floor": area.floor,
+                        "map_flag": area.map_flag,
+                        "scope": "entire_floor" if area.entire_floor else "segments",
+                        "segment_ids": list(area.segment_ids),
+                    }
         except TimeoutError:
             raise HomeAssistantError("Roborock history request timed out") from None
         except ValueError:

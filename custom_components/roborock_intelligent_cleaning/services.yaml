@@ -145,3 +145,28 @@ get_pass_ledger:
     run_id:
       selector:
         text: {}
+show_planned_area:
+  name: Show planned cleaning area
+  description: Show an explicitly supplied floor or room selection on a cached map.
+  fields:
+    vacuum_entity_id: *id001
+    floor:
+      required: true
+      selector:
+        text: {}
+    plan_key:
+      required: true
+      selector:
+        text: {}
+    mode:
+      required: true
+      selector:
+        select:
+          options:
+            - vacuum
+            - mop
+            - vac_and_mop
+    segments:
+      description: Requested room IDs. Omit for a whole-floor plan.
+      selector:
+        object: {}

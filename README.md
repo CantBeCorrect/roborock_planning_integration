@@ -15,3 +15,9 @@ Home Assistant compatibility was validated with Home Assistant Core 2026.12.0 an
 Download the latest integration from HACS and restart Home Assistant. In **Developer Tools → Actions**, run `roborock_intelligent_cleaning.get_clean_record_map` with the vacuum entity, a record ID from `get_clean_summary`, and `show_image: true`.
 
 When the response says `image_updated: true`, the **Roborock Intelligent Cleaning historical route** image entity shows that run on its archived map. Its attributes identify the record and report route and mop-path point counts. Add a Picture card using that image entity to view it alongside the live map. The route can include transit and dock travel. Position-aware cleaning continuation remains a separate feature.
+
+## Browse history and preview the planned area
+
+The **Roborock Intelligent Cleaning run history** selector lists recent records. Selecting a run reads only that run and displays its recorded map in the historical route image entity when the robot has retained a path. Run `roborock_intelligent_cleaning.get_clean_summary` to refresh the list on demand.
+
+The `roborock_intelligent_cleaning.show_planned_area` action previews a requested floor or list of room segments in the **Roborock Intelligent Cleaning planned area** image entity. Supply the verified cached floor name, cleaning mode and a plan key that identifies the displayed request. This action reads the native cache and issues no movement command. The shaded area represents the requested scope. The native robot applies its configured restrictions when it cleans.

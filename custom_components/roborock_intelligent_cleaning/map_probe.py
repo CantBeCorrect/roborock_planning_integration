@@ -36,7 +36,7 @@ class HistoricalRoute:
     updated_at: datetime
 
 
-def _validate_framing(raw: bytes) -> None:
+def validate_map_framing(raw: bytes) -> None:
     """Check declared block boundaries before calling the native parser."""
     if len(raw) < 20:
         raise ValueError("Historical map header is incomplete")
@@ -106,7 +106,7 @@ async def probe(
                 "Could not save the private historical map"
             ) from None
     try:
-        _validate_framing(raw)
+        validate_map_framing(raw)
         # Use the maintained converter with a separate parser instance and a
         # lower render scale so the live native map cache is unaffected.
         config = MapParserConfig(map_scale=1)

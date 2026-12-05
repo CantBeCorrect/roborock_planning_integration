@@ -25,12 +25,17 @@ get_clean_detail:
   description: Read paginated cleaning events. No movement commands are issued.
   fields: *id002
 get_clean_record_map:
-  name: Probe historical map retrieval
-  description: Probe historical map retrieval. No movement commands are issued.
+  name: Get historical cleaning map
+  description: Inspect a historical map and optionally display its recorded route.
   fields:
     vacuum_entity_id: *id001
     record_id: *id003
     save_raw:
+      default: false
+      selector:
+        boolean: {}
+    show_image:
+      description: Show the selected run in the Historical route image entity when path data is available.
       default: false
       selector:
         boolean: {}

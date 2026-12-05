@@ -6,17 +6,34 @@ import hashlib
 import os
 import struct
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 from roborock.devices.traits.v1.map_content import MapContentConverter
 from roborock.map.map_parser import MapParser, MapParserConfig
+from vacuum_map_parser_base.config.drawable import Drawable
 from vacuum_map_parser_roborock.map_data_parser import RoborockBlockType
 
 MAX_SAVED_MAPS = 8
 _MAX_MAP_PIXELS = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class HistoricalRoute:
+    """One explicitly selected route image, held in memory."""
+
+    png: bytes
+    record_id: int
+    path_points: int
+    mop_path_points: int
+    map_index: int | None
+    updated_at: datetime
 
 
 def _validate_framing(raw: bytes) -> None:
@@ -60,7 +77,12 @@ def _save_map(root: Path, filename: str, raw: bytes) -> str:
 
 
 async def probe(
-    hass: HomeAssistant, entry_id: str, record_id: int, raw: bytes, save_raw: bool
+    hass: HomeAssistant,
+    entry_id: str,
+    record_id: int,
+    raw: bytes,
+    save_raw: bool,
+    show_image: Callable[[HistoricalRoute], None] | None = None,
 ) -> dict[str, Any]:
     digest = hashlib.sha256(raw).hexdigest()
     result = {
@@ -69,6 +91,8 @@ async def probe(
         "sha256": digest,
         "parsed": False,
     }
+    if show_image is not None:
+        result["image_updated"] = False
     if save_raw:
         root = Path(
             hass.config.path(".storage", "roborock_intelligent_cleaning", entry_id)
@@ -85,7 +109,10 @@ async def probe(
         _validate_framing(raw)
         # Use the maintained converter with a separate parser instance and a
         # lower render scale so the live native map cache is unaffected.
-        converter = MapContentConverter(MapParser(MapParserConfig(map_scale=1)))
+        config = MapParserConfig(map_scale=1)
+        if show_image is not None:
+            config.drawables = [Drawable.CHARGER, Drawable.PATH, Drawable.MOP_PATH]
+        converter = MapContentConverter(MapParser(config))
         content = await converter.async_parse_map_content(raw)
         map_data = content.map_data
     except Exception as err:
@@ -107,4 +134,16 @@ async def probe(
         mop_path_points=mop_path_points,
         map_data_type=type(map_data).__name__,
     )
+    if show_image is not None and path_points and content.image_content:
+        show_image(
+            HistoricalRoute(
+                png=content.image_content,
+                record_id=record_id,
+                path_points=path_points,
+                mop_path_points=mop_path_points,
+                map_index=result["map_index"],
+                updated_at=dt_util.utcnow(),
+            )
+        )
+        result["image_updated"] = True
     return result

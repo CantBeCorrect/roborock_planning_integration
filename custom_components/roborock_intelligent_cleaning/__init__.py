@@ -10,20 +10,21 @@ from typing import Any
 import probatio as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from roborock.exceptions import RoborockException
 
 from .client import HistoryClient
-from .const import CONF_REGISTRY_ID, CONF_VACUUM, DOMAIN
+from .const import CONF_REGISTRY_ID, CONF_VACUUM, DOMAIN, SIGNAL_HISTORICAL_ROUTE
 from .ledger import PassLedger
 from .ledger import schemas as ledger_schemas
-from .map_probe import probe
+from .map_probe import HistoricalRoute, probe
 from .native import resolve, vacuum_entry
 from .records import MAX_SUMMARY_IDS, timestamp
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.IMAGE]
 _SERVICE_TIMEOUT = 55
 
 
@@ -36,6 +37,7 @@ class Runtime:
     client: HistoryClient
     lock: asyncio.Lock
     ledger: PassLedger
+    historical_route: HistoricalRoute | None = None
 
 
 def _timestamp(value: Any) -> int:
@@ -57,6 +59,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         "get_clean_record_map": {
             **record,
             vol.Optional("save_raw", default=False): cv.boolean,
+            vol.Optional("show_image", default=False): cv.boolean,
         },
         "verify_pass": {
             **required,
@@ -119,8 +122,21 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     )
                 if call.service == "get_clean_record_map":
                     raw = await client.historical_map(data["record_id"])
+
+                    @callback
+                    def show_image(route: HistoricalRoute) -> None:
+                        runtime.historical_route = route
+                        async_dispatcher_send(
+                            hass, SIGNAL_HISTORICAL_ROUTE.format(entry_id)
+                        )
+
                     return await probe(
-                        hass, entry_id, data["record_id"], raw, data["save_raw"]
+                        hass,
+                        entry_id,
+                        data["record_id"],
+                        raw,
+                        data["save_raw"],
+                        show_image=show_image if data["show_image"] else None,
                     )
         except TimeoutError:
             raise HomeAssistantError("Roborock history request timed out") from None

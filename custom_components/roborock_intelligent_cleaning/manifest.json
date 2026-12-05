@@ -6,9 +6,12 @@
   "dependencies": [
     "roborock"
   ],
-  "documentation": "https://www.home-assistant.io/integrations/roborock/",
+  "documentation": "https://github.com/CantBeCorrect/roborock_planning_integration#install-with-hacs",
   "iot_class": "local_polling",
   "integration_type": "service",
-  "codeowners": [],
-  "requirements": []
+  "codeowners": [
+    "@CantBeCorrect"
+  ],
+  "requirements": [],
+  "issue_tracker": "https://github.com/CantBeCorrect/roborock_planning_integration/issues"
 }

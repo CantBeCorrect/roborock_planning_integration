@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select your Roborock",
+        "description": "Uses your existing native Roborock connection. This release is read-only.",
+        "data": {
+          "vacuum_entity_id": "Roborock vacuum"
+        }
+      }
+    },
+    "error": {
+      "not_roborock": "Select an existing Roborock vacuum.",
+      "native_unavailable": "The native V1 vacuum is unavailable. Check the Roborock integration and try again."
+    },
+    "abort": {
+      "already_configured": "This vacuum is already configured."
+    }
+  }
+}

@@ -1,0 +1,142 @@
+get_clean_summary:
+  name: Get cleaning history index
+  description: Get cleaning history index. No movement commands are issued.
+  fields:
+    vacuum_entity_id: &id001
+      required: true
+      selector:
+        entity:
+          domain: vacuum
+          integration: roborock
+get_clean_record:
+  name: Get one cleaning record
+  description: Get one cleaning record. No movement commands are issued.
+  fields: &id002
+    vacuum_entity_id: *id001
+    record_id: &id003
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4102444800
+          mode: box
+get_clean_detail:
+  name: Read paginated cleaning events
+  description: Read paginated cleaning events. No movement commands are issued.
+  fields: *id002
+get_clean_record_map:
+  name: Probe historical map retrieval
+  description: Probe historical map retrieval. No movement commands are issued.
+  fields:
+    vacuum_entity_id: *id001
+    record_id: *id003
+    save_raw:
+      default: false
+      selector:
+        boolean: {}
+get_room_mapping:
+  name: Get active map segment IDs
+  description: Read segment IDs and the active map flag without switching maps.
+  fields:
+    vacuum_entity_id: *id001
+verify_pass:
+  name: Find a history record by pass timestamps
+  description: Compare timestamps and baseline IDs. Identity, scope and mode require additional evidence.
+  fields:
+    vacuum_entity_id: *id001
+    started_at:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4102444800
+          mode: box
+    ended_at:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4102444800
+          mode: box
+    baseline_ids:
+      required: true
+      description: Summary IDs captured before dispatch. Supply an empty list only for an empty baseline.
+      selector:
+        object: {}
+capture_pass:
+  name: Capture shadow pass baseline
+  description: Store the plan and history IDs before dispatching an existing cleaning action.
+  fields:
+    vacuum_entity_id: *id001
+    run_id: &run_id
+      required: true
+      selector:
+        text: {}
+    phase:
+      required: true
+      selector:
+        select:
+          options:
+          - vacuum
+          - combined
+          - deep_vacuum
+          - deep_mop
+          - split_vacuum
+          - split_mop
+          - entrance
+          - manual
+    mode:
+      required: true
+      selector:
+        select:
+          options:
+          - vacuum
+          - mop
+          - vac_and_mop
+    scope:
+      required: true
+      selector:
+        object: {}
+acknowledge_pass:
+  name: Acknowledge observed shadow pass start
+  description: Associate a native cleaning-state observation with the captured pass.
+  fields:
+    vacuum_entity_id: *id001
+    run_id: *run_id
+    started_at:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4102444800
+          mode: box
+end_pass:
+  name: End shadow pass observation
+  description: Record the end and check history asynchronously within a bounded interval.
+  fields:
+    vacuum_entity_id: *id001
+    run_id: *run_id
+    ended_at:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4102444800
+          mode: box
+    reason:
+      required: true
+      selector:
+        select:
+          options:
+          - ended
+          - interrupted
+          - aborted
+          - mode_changed
+get_pass_ledger:
+  name: Read shadow pass ledger
+  description: Read one pass or recent passes, including any history observed for them.
+  fields:
+    vacuum_entity_id: *id001
+    run_id:
+      selector:
+        text: {}

@@ -1,0 +1,14 @@
+{
+  "domain": "roborock_intelligent_cleaning",
+  "name": "Roborock Intelligent Cleaning",
+  "version": "0.2.0",
+  "config_flow": true,
+  "dependencies": [
+    "roborock"
+  ],
+  "documentation": "https://www.home-assistant.io/integrations/roborock/",
+  "iot_class": "local_polling",
+  "integration_type": "service",
+  "codeowners": [],
+  "requirements": []
+}

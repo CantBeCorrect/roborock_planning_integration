@@ -24,6 +24,16 @@ Use **Roborock Intelligent Cleaning preview floor** and **preview room** to brow
 
 The `roborock_intelligent_cleaning.show_planned_area` action accepts a cached floor name or `map_flag`, a cleaning mode, and a `plan_key` to identify the request. Use `get_cached_floors` to look up flags and named segments. Omit `segments` and `zones` to preview the entire floor, or supply either room IDs or rectangles. Each rectangle is `[x1, y1, x2, y2, repetitions]` in robot millimetres. Shading and zone outlines show the requested scope. The native robot applies its configured restrictions when it cleans.
 
+## Use the V9 automation package
+
+The optional V9 workflow uses one merged `roborock_automation_v9.yaml` package for the writable helpers, scripts, and automations. The integration owns the nine `sensor.rr_*` entities for cleaning observation, execution status, today's program, the cleaning plan, forecasts, and live timing. The calendar automation reads the configured calendar and sends the forecast to the integration. The dashboard scripts and map refresh automation are included in the merged package.
+
+1. While the robot is idle, turn off `input_boolean.rr_enabled` for the switch. Update the integration, replace the old `roborock_automation_v9.yaml` with the merged package, and remove `roborock_dashboard_support.yaml` from the loaded packages. Update any explicit package includes and restart Home Assistant.
+2. Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure** for the vacuum used by the package. Enter the package's floor name, `First Floor` in the supplied configuration. Only one vacuum can provide the V9 sensors.
+3. Check that the existing `sensor.rr_*` entities are provided by Roborock Intelligent Cleaning, then re-enable the schedule if you were using it. The integration adopts the old YAML sensors' registry entries so existing entity IDs and dashboard references carry over.
+
+The YAML package retains its vacuum, calendar, presence, map, and notification references. For the integration's history, map previews, and coverage features on their own, leave the V9 floor name blank.
+
 ## Preview remaining coverage
 
 For live collection, run `roborock_intelligent_cleaning.start_coverage_collection` before cleaning. Choose `vacuum` or `mop` and supply the conservative cleaning radius, position error, zone limit, and minimum zone side in millimetres where applicable. Start the vacuum using your usual controls. The integration observes one run on the active floor and updates the **remaining coverage** image when the run finishes. Use `get_coverage_collection` to see the status and accepted sample count, or `stop_coverage_collection` to preview the samples collected so far.

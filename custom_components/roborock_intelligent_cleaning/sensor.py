@@ -7,10 +7,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .native import resolve, vacuum_entry
+from .v9 import async_v9_sensors
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([LastRecord(entry)])
+    workflow_sensors = await async_v9_sensors(hass, entry)
+    async_add_entities([LastRecord(entry), *workflow_sensors])
 
 
 class LastRecord(SensorEntity):

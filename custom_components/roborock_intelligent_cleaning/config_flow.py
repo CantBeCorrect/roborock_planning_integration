@@ -2,15 +2,22 @@
 
 import probatio as vol
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from .const import CONF_REGISTRY_ID, CONF_VACUUM, DOMAIN
+from .const import CONF_REGISTRY_ID, CONF_V9_FLOOR, CONF_VACUUM, DOMAIN
 from .native import resolve, vacuum_entry
+from .v9 import active_legacy_sensors
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return V9OptionsFlow()
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -43,6 +50,42 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             domain="vacuum", integration="roborock"
                         )
                     )
+                }
+            ),
+            errors=errors,
+        )
+
+
+class V9OptionsFlow(config_entries.OptionsFlowWithReload):
+    """Attach the single V9 package to a configured vacuum."""
+
+    async def async_step_init(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            floor = user_input.get(CONF_V9_FLOOR, "").strip()
+            if floor and any(
+                entry.entry_id != self.config_entry.entry_id
+                and entry.options.get(CONF_V9_FLOOR)
+                for entry in self.hass.config_entries.async_entries(DOMAIN)
+            ):
+                errors["base"] = "v9_already_configured"
+            elif floor and active_legacy_sensors(self.hass):
+                errors["base"] = "v9_templates_active"
+            else:
+                options = {**self.config_entry.options, CONF_V9_FLOOR: floor}
+                return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_V9_FLOOR,
+                        description={
+                            "suggested_value": self.config_entry.options.get(
+                                CONF_V9_FLOOR, ""
+                            )
+                        },
+                    ): selector.TextSelector()
                 }
             ),
             errors=errors,

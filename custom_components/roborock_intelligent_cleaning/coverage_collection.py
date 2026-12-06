@@ -92,6 +92,8 @@ class CoverageCollection:
         baseline: bytes,
         settings: CollectionSettings,
         publish: Callable[[CoveragePreview], None],
+        *,
+        run_id: str | None = None,
     ) -> None:
         self.hass = hass
         self.coordinator = coordinator
@@ -99,6 +101,7 @@ class CoverageCollection:
         self.floor = floor
         self.revision = revision
         self.settings = settings
+        self.run_id = run_id
         self.publish = publish
         self.status = "waiting_for_cleaning"
         self._last_raw = baseline
@@ -122,13 +125,16 @@ class CoverageCollection:
         )
 
     def result(self) -> dict[str, Any]:
-        return {
+        result = {
             "status": self.status,
             "map_flag": self.flag,
             "map_revision": self.revision,
             "mode": self.settings.mode,
             "sample_count": len(self._samples),
         }
+        if self.run_id is not None:
+            result.update(run_id=self.run_id, floor=self.floor)
+        return result
 
     @callback
     def _detach(self) -> None:

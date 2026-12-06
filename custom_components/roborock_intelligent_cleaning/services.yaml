@@ -242,7 +242,24 @@ start_coverage_collection:
   description: Observe one run on the active floor and preview coverage when the run finishes.
   fields:
     vacuum_entity_id: *id001
-    mode: *coverage_mode
+    run_id: &coverage_run_id
+      description: Optional ID of an active whole-floor shadow pass with a matching map flag and revision.
+      selector:
+        text: {}
+    automatic_restart:
+      description: Must be false. Coverage collection is read-only.
+      default: false
+      selector:
+        boolean: {}
+    mode:
+      required: true
+      description: Vacuum or mop. Combined mode returns an unavailable result.
+      selector:
+        select:
+          options:
+            - vacuum
+            - mop
+            - vac_and_mop
     radius_mm:
       required: true
       description: Conservative active cleaning radius for this mode, in millimetres.
@@ -266,8 +283,10 @@ stop_coverage_collection:
   description: End live observation and preview the eligible samples collected so far.
   fields:
     vacuum_entity_id: *id001
+    run_id: *coverage_run_id
 get_coverage_collection:
   name: Get coverage collection status
   description: Read the active floor, mode, collection status, and accepted sample count.
   fields:
     vacuum_entity_id: *id001
+    run_id: *coverage_run_id

@@ -32,6 +32,7 @@ _PHASES = {
     "manual": None,
 }
 _ACTIVE = {"prepared", "started"}
+RUN_ID_SCHEMA = vol.Match(r"[A-Za-z0-9_-]{1,64}\Z")
 
 
 def _scope(value: dict[str, Any]) -> dict[str, Any]:
@@ -67,8 +68,7 @@ ZONES_SCHEMA = vol.All(
 
 
 def schemas(required: dict, unix_time: Callable) -> dict[str, dict]:
-    run_id = vol.Match(r"^[A-Za-z0-9_-]{1,64}$")
-    run = {**required, vol.Required("run_id"): run_id}
+    run = {**required, vol.Required("run_id"): RUN_ID_SCHEMA}
     return {
         "capture_pass": {
             **run,
@@ -99,7 +99,7 @@ def schemas(required: dict, unix_time: Callable) -> dict[str, dict]:
                 ("ended", "interrupted", "aborted", "mode_changed")
             ),
         },
-        "get_pass_ledger": {**required, vol.Optional("run_id"): run_id},
+        "get_pass_ledger": {**required, vol.Optional("run_id"): RUN_ID_SCHEMA},
         "recheck_pass_history": run,
     }
 

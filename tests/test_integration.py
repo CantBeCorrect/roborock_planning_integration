@@ -4,11 +4,14 @@ import asyncio
 import struct
 import unittest
 from io import BytesIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import probatio as vol
+import yaml
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from PIL import Image
@@ -44,6 +47,13 @@ from custom_components.roborock_intelligent_cleaning.select import (
 
 RECORD_ID = 1_700_000_000
 VACUUM = "vacuum.test"
+COVERAGE_REQUEST = {
+    "mode": "vacuum",
+    "radius_mm": 120,
+    "position_error_mm": 25,
+    "zone_limit": 1,
+    "minimum_side_mm": 500,
+}
 
 
 def block(kind, payload, extra=b""):
@@ -239,6 +249,128 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HomeAssistantError, "not reporting cleaning"):
             await self.call(
                 "acknowledge_pass", run_id="retry", started_at=started_at + 1
+            )
+
+    async def test_trace_payload_degrades_to_ledger_only_without_a_planned_map(self):
+        run_id = "rr_20261101093000000001"
+        captured = await self.call(
+            "capture_pass",
+            run_id=run_id,
+            phase="deep_vacuum",
+            mode="vacuum",
+            scope={"kind": "entire_floor"},
+        )
+        result = await self.call(
+            "start_coverage_collection",
+            run_id=run_id,
+            automatic_restart=False,
+            **COVERAGE_REQUEST,
+        )
+        self.assertEqual(
+            result,
+            {
+                "status": "unavailable",
+                "run_id": run_id,
+                "reason": "planned_map_unverified",
+            },
+        )
+        self.assertEqual(await self.call("get_pass_ledger", run_id=run_id), captured)
+        self.assertFalse(captured["completion_credit"])
+        self.assertIsNone(self.native_listener)
+
+    async def test_coverage_session_is_scoped_and_aborted_by_its_own_pass(self):
+        for mode, reason in (
+            ("vac_and_mop", "combined_mode_unsupported"),
+            ("vacuum", "unknown_pass"),
+        ):
+            result = await self.call(
+                "start_coverage_collection",
+                **(COVERAGE_REQUEST | {"mode": mode, "run_id": "missing"}),
+            )
+            self.assertEqual(result["reason"], reason)
+        with self.assertRaises((vol.Invalid, HomeAssistantError)):
+            await self.call(
+                "start_coverage_collection", run_id="invalid\n", **COVERAGE_REQUEST
+            )
+        with self.assertRaises((vol.Invalid, HomeAssistantError)):
+            await self.call(
+                "start_coverage_collection", **(COVERAGE_REQUEST | {"mode": "other"})
+            )
+        rejected = await self.call(
+            "start_coverage_collection", automatic_restart=True, **COVERAGE_REQUEST
+        )
+        self.assertEqual(rejected["reason"], "automatic_restart_unsupported")
+        old = await self.call(
+            "capture_pass",
+            run_id="unrelated",
+            phase="vacuum",
+            mode="vacuum",
+            scope={"kind": "entire_floor"},
+        )
+        await self.call(
+            "end_pass",
+            run_id="unrelated",
+            ended_at=old["captured_at"],
+            reason="aborted",
+        )
+        revision, _ = map_layout(self.raw)
+        captured = await self.call(
+            "capture_pass",
+            run_id="tracked",
+            phase="vacuum",
+            mode="vacuum",
+            scope={"kind": "entire_floor", "map_flag": 0, "map_revision": revision},
+        )
+        self.native_status.current_map = 1
+        mismatch = await self.call(
+            "start_coverage_collection", run_id="tracked", **COVERAGE_REQUEST
+        )
+        self.assertEqual(mismatch["reason"], "map_mismatch")
+        self.native_status.current_map = 0
+        started = await self.call(
+            "start_coverage_collection", run_id="tracked", **COVERAGE_REQUEST
+        )
+        self.assertEqual(started["status"], "waiting_for_cleaning")
+        self.assertEqual(started["run_id"], "tracked")
+        self.assertEqual(started["map_revision"], revision)
+        self.assertEqual(
+            await self.call(
+                "start_coverage_collection", run_id="tracked", **COVERAGE_REQUEST
+            ),
+            started,
+        )
+        self.assertEqual(
+            (await self.call("stop_coverage_collection", run_id="unrelated"))["reason"],
+            "collection_not_found",
+        )
+        await self.call(
+            "end_pass",
+            run_id="unrelated",
+            ended_at=old["captured_at"],
+            reason="aborted",
+        )
+        self.assertIsNotNone(self.native_listener)
+        ended = await self.call(
+            "end_pass",
+            run_id="tracked",
+            ended_at=captured["captured_at"],
+            reason="aborted",
+        )
+        self.assertEqual(ended["status"], "aborted")
+        self.assertFalse(ended["completion_credit"])
+        self.assertIsNone(self.native_listener)
+
+    async def test_service_descriptions_match_registered_actions(self):
+        definitions = yaml.safe_load(
+            Path(component.__file__).with_name("services.yaml").read_text()
+        )
+        registered = self.hass.services.async_services()[component.DOMAIN]
+        self.assertEqual(set(definitions), set(registered))
+        for name, description in definitions.items():
+            self.assertEqual(
+                set(description["fields"]),
+                {str(key) for key in registered[name].schema.schema},
+                name,
             )
 
     async def test_recheck_persists_late_history_and_preserves_a_match_during_transport_failure(

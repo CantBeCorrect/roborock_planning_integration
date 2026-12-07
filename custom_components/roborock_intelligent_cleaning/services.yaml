@@ -290,3 +290,17 @@ get_coverage_collection:
   fields:
     vacuum_entity_id: *id001
     run_id: *coverage_run_id
+postpone_next_run:
+  name: Postpone the next V9 cleaning run
+  description: Delay the forecast cleaning start by the requested number of minutes, even if the run is tomorrow.
+  fields:
+    minutes:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+reset_postponement:
+  name: Reset V9 postponement
+  description: Clear the postponement and recalculate the next cleaning start.
+  fields: {}

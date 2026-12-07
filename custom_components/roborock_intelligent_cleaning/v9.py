@@ -1,20 +1,23 @@
-"""Publish the optional V9 workflow's read-only sensors."""
+"""Publish the optional V9 workflow's sensors and schedule actions."""
 
+from asyncio import Lock
 from pathlib import Path
 
+import probatio as vol
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import callback
-from homeassistant.exceptions import TemplateError
+from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.event import TrackTemplate, async_track_template_result
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.template import Template
-from homeassistant.util.dt import parse_datetime
+from homeassistant.util.dt import parse_datetime, utcnow
 from homeassistant.util.yaml import load_yaml_dict
 
-from .const import CONF_V9_FLOOR, DOMAIN, LOGGER
+from .const import CONF_V9_FLOOR, DEFAULT_MORNING_START, DOMAIN, LOGGER, V9_EARLIEST_START_ID
 
+POSTPONE_ENTITY = "input_datetime.rr_postpone_until"
 CALENDAR_EVENT = f"{DOMAIN}_v9_calendar_forecast"
 CALENDAR_REFRESH_EVENT = f"{DOMAIN}_v9_refresh_calendar"
 CALENDAR_ID = "rr_calendar_forecast"
@@ -41,6 +44,53 @@ NATIVE_KEYS = {
     "mode": ("select", "cleaning_mode"),
     "map": ("select", "selected_map"),
 }
+
+
+@callback
+def register_schedule_actions(hass):
+    lock = Lock()
+
+    async def update_postponement(call):
+        async with lock:
+            helper = hass.states.get(POSTPONE_ENTITY)
+            if helper is None or not (
+                helper.attributes.get("has_date") and helper.attributes.get("has_time")
+            ):
+                raise HomeAssistantError("V9 postponement requires a date and time helper")
+
+            until = 0
+            if call.service == "postpone_next_run":
+                forecast_id = er.async_get(hass).async_get_entity_id(
+                    "sensor", DOMAIN, "rr_next_forecast"
+                )
+                sensor = hass.states.get(forecast_id) if forecast_id else None
+                forecast = (sensor.attributes.get("forecast") or {}) if sensor else {}
+                start = forecast.get("start", 0)
+                if not start:
+                    raise HomeAssistantError("There is no planned V9 cleaning run to postpone")
+                # The helper can already include a press that the forecast hasn't reflected yet.
+                base = max(
+                    start, helper.attributes.get("timestamp", 0), int(utcnow().timestamp())
+                )
+                until = base + call.data["minutes"] * 60
+
+            await hass.services.async_call(
+                "input_datetime",
+                "set_datetime",
+                {"entity_id": POSTPONE_ENTITY, "timestamp": until},
+                blocking=True,
+                context=call.context,
+            )
+
+    hass.services.async_register(
+        DOMAIN,
+        "postpone_next_run",
+        update_postponement,
+        schema=vol.Schema({vol.Required("minutes"): vol.All(int, vol.Range(min=1))}),
+    )
+    hass.services.async_register(
+        DOMAIN, "reset_postponement", update_postponement, schema=vol.Schema({})
+    )
 
 
 @callback
@@ -98,12 +148,15 @@ class V9Sensor(SensorEntity):
         }
         if "availability" in definition:
             self._fields["availability"] = definition["availability"]
-        self._variables = {"floor": floor}
+        self._variables = {
+            "floor": floor,
+            "default_morning_start": DEFAULT_MORNING_START.isoformat(),
+        }
         self._vacuum_registry_id = vacuum_registry_id
         self._duid_slug = duid_slug
         self._results = {}
 
-    def _native_entities(self):
+    def _entity_variables(self):
         registry = er.async_get(self.hass)
         vacuum = registry.async_get(self._vacuum_registry_id)
         native = {"vacuum": vacuum.entity_id if vacuum else "vacuum.rr_missing_vacuum"}
@@ -112,10 +165,14 @@ class V9Sensor(SensorEntity):
                 registry.async_get_entity_id(domain, "roborock", f"{key}_{self._duid_slug}")
                 or f"{domain}.rr_missing_{key}"
             )
-        return native
+        morning_entity = registry.async_get_entity_id("time", DOMAIN, V9_EARLIEST_START_ID)
+        return {
+            "native": native,
+            "morning_entity": morning_entity or f"time.{V9_EARLIEST_START_ID}",
+        }
 
     async def async_added_to_hass(self):
-        self._variables["native"] = self._native_entities()
+        self._variables.update(self._entity_variables())
         self._templates = {
             Template(source, self.hass): field for field, source in self._fields.items()
         }
@@ -125,19 +182,21 @@ class V9Sensor(SensorEntity):
             self._handle_updates,
         )
         self.async_on_remove(self._tracker.async_remove)
-        if any("native." in source for source in self._fields.values()):
+        if any(
+            "native." in source or "morning_entity" in source for source in self._fields.values()
+        ):
             self.async_on_remove(
                 self.hass.bus.async_listen(
-                    er.EVENT_ENTITY_REGISTRY_UPDATED, self._refresh_native_entities
+                    er.EVENT_ENTITY_REGISTRY_UPDATED, self._refresh_entities
                 )
             )
         self._tracker.async_refresh()
 
     @callback
-    def _refresh_native_entities(self, _event):
-        native = self._native_entities()
-        if native != self._variables["native"]:
-            self._variables["native"] = native
+    def _refresh_entities(self, _event):
+        variables = self._variables | self._entity_variables()
+        if variables != self._variables:
+            self._variables.update(variables)
             self._tracker.async_refresh()
 
     @callback

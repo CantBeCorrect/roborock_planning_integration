@@ -34,6 +34,20 @@ The optional V9 workflow uses one merged `roborock_automation_v9.yaml` package f
 
 The YAML package retains its vacuum, calendar, presence, map, and notification references. For the integration's history, map previews, and coverage features on their own, leave the V9 floor name blank.
 
+### Set the earliest start and postpone a run
+
+Use **RR Earliest start** (`time.rr_earliest_start`) to set the earliest automatic start in Home Assistant's local time zone. It defaults to 08:00 and saves changes across restarts. Add it to the dashboard alongside the nightly cutoff. The planner uses it for both today's schedule and tomorrow's forecast, including when there is no suitable calendar absence.
+
+Add the integration's button entities directly to your dashboard.
+
+- **RR Postpone 30 minutes** (`button.rr_postpone_30_minutes`)
+- **RR Postpone 60 minutes** (`button.rr_postpone_60_minutes`)
+- **RR Reset postponement** (`button.rr_reset_postponement`)
+
+If the next run is forecast for tomorrow at 08:00, pressing **RR Postpone 60 minutes** moves it to 09:00. Additional presses add to the postponed start. **RR Reset postponement** clears the delay and recalculates the start. The buttons use the V9 package's existing `input_datetime.rr_postpone_until` helper.
+
+Scripts and automations can also call `roborock_intelligent_cleaning.postpone_next_run` with a `minutes` value or call `roborock_intelligent_cleaning.reset_postponement`.
+
 ## Preview remaining coverage
 
 For live collection, run `roborock_intelligent_cleaning.start_coverage_collection` before cleaning. Choose `vacuum` or `mop` and supply the conservative cleaning radius, position error, zone limit, and minimum zone side in millimetres where applicable. Start the vacuum using your usual controls. The integration observes one run on the active floor and updates the **remaining coverage** image when the run finishes. Use `get_coverage_collection` to see the status and accepted sample count, or `stop_coverage_collection` to preview the samples collected so far.

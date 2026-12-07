@@ -41,8 +41,9 @@ from .planned_area import (
     render_planned_area,
 )
 from .records import MAX_SUMMARY_IDS, timestamp
+from .v9 import register_schedule_actions
 
-PLATFORMS = [Platform.SENSOR, Platform.IMAGE, Platform.SELECT]
+PLATFORMS = [Platform.SENSOR, Platform.IMAGE, Platform.SELECT, Platform.TIME, Platform.BUTTON]
 _SERVICE_TIMEOUT = 55
 
 
@@ -517,6 +518,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             schema=vol.Schema(schema),
             supports_response=SupportsResponse.ONLY,
         )
+    register_schedule_actions(hass)
     return True
 
 

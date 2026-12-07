@@ -76,7 +76,9 @@ rr_cleaning_plan:
   attributes:
     decision: |-
       {% set n=as_timestamp(now()) %}
-      {% set cutoff=as_timestamp(today_at(states('input_datetime.rr_nightly_cutoff') if is_state('input_boolean.rr_timing_initialized','on') and states('input_datetime.rr_nightly_cutoff') not in ['unknown','unavailable',''] else '21:15')) %}{% set deadline=cutoff-900 %}{% set latest=[as_timestamp(today_at('20:00')),cutoff-300]|min %}{% set notice=(states('input_number.rr_notice_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}{% set away_wait=(states('input_number.rr_away_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}{% set fallback=as_timestamp(today_at('08:00')) %}
+      {% set cutoff=as_timestamp(today_at(states('input_datetime.rr_nightly_cutoff') if is_state('input_boolean.rr_timing_initialized','on') and states('input_datetime.rr_nightly_cutoff') not in ['unknown','unavailable',''] else '21:15')) %}{% set deadline=cutoff-900 %}{% set latest=[as_timestamp(today_at('20:00')),cutoff-300]|min %}{% set notice=(states('input_number.rr_notice_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}{% set away_wait=(states('input_number.rr_away_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}
+      {% set morning_time=states(morning_entity) if has_value(morning_entity) else default_morning_start %}
+      {% set fallback=as_timestamp(today_at(morning_time)) %}
       {% set phase=states('input_select.rr_phase') %}{% set program=states('sensor.rr_today_program') %}
       {% set target='deep_mop' if phase=='deep_mop_pending' else 'split_mop' if phase=='split_mop_pending' else 'deep_vacuum' if program=='deep' else program %}
       {% set dur={'vacuum':(states('input_number.rr_vacuum_minutes')|float(0) or 60),'split_vacuum':(states('input_number.rr_vacuum_minutes')|float(0) or 60),'combined':(states('input_number.rr_combined_minutes')|float(0) or 65),'deep_vacuum':(states('input_number.rr_deep_vacuum_minutes')|float(0) or 65),'deep_mop':(states('input_number.rr_deep_mop_minutes')|float(0) or 75),'split_mop':(states('input_number.rr_split_mop_minutes')|float(0) or 55)} %}
@@ -112,7 +114,7 @@ rr_cleaning_plan:
       {% elif confirmed and not current_known and future.partial==0 %}{% set ready.run=true %}{% set ready.start=n %}{% set ready.reason='Away with no better forecast opportunity' %}
       {% elif future.partial>0 and future.partial<=latest_safe %}{% set ready.start=future.partial %}{% set ready.reason='Wait for an absence that fits the next pass' %}
       {% elif n>=fallback-notice or (phase in ['deep_mop_pending','split_mop_pending'] and is_state('input_boolean.rr_continue_home','on')) %}{% set ready.run=true %}{% set ready.start=[n,fallback]|max %}{% set ready.reason='No suitable predicted absence; clean at earliest opportunity' %}
-      {% else %}{% set ready.start=fallback %}{% set ready.reason='Wait for the 08:00 opening or a predicted absence' %}{% endif %}
+      {% else %}{% set ready.start=fallback %}{% set ready.reason='Wait for the earliest start or a predicted absence' %}{% endif %}
       {% if confirmed and ready.target=='combined' and ready.run and n+(dur.combined+5)*60>cutoff and n+(dur.vacuum+5)*60<=cutoff %}{% set ready.target='split_vacuum' %}{% set ready.reason='Late opportunity: prioritize vacuuming' %}{% endif %}
       {% if ready.target=='combined' and ready.run and n+(dur.combined+5)*60>cutoff and n+(dur.vacuum+5)*60<=cutoff %}{% set ready.target='split_vacuum' %}{% set ready.reason='Late fallback: prioritize vacuuming' %}{% endif %}
       {# Occupancy policy: actual favourable sleep beats a speculative absence; awake upstairs prefers calendar. #}
@@ -136,12 +138,13 @@ rr_cleaning_plan:
       {% if away and not confirmed %}{% set ready.run=false %}{% set ready.start=[fallback,[(state_attr('sensor.personal_location','confirmed_since')|int(0)) or n,n-away_wait]|max+away_wait+notice]|max %}{% set ready.reason='Waiting for minimum confirmed absence' %}{% endif %}
       {% set ready.needed=[100,[70,15+dur[ready.target]*rate[ready.target]]|max]|min %}
       {% if ready.run and battery<ready.needed %}{% set ready.run=false %}{% set ready.start=n+(ready.needed-battery)/charge*60 %}{% set ready.reason='Charging to estimated required battery' %}{% endif %}
-      {% if ready.run and (n<fallback-notice or n>=latest or n+(dur[ready.target]+5)*60>cutoff) %}{% set ready.run=false %}{% set ready.reason='Outside permitted start or predicted finish window' %}{% endif %}
+      {% set possible_start=[n,fallback]|max %}
+      {% if ready.run and (n<fallback-notice or possible_start>=latest or possible_start+(dur[ready.target]+5)*60>cutoff) %}{% set ready.run=false %}{% set ready.reason='Outside permitted start or predicted finish window' %}{% endif %}
       {% endif %}
       {% if phase not in ['idle','deep_mop_pending','split_mop_pending'] %}{% set ready.run=false %}{% set ready.reason='Cleaning already underway' %}{% elif not is_state('input_boolean.rr_enabled','on') %}{% set ready.run=false %}{% set ready.reason='Automatic schedule disabled' %}{% elif states('input_text.rr_completed_day')==now().date().isoformat() and phase=='idle' %}{% set ready.run=false %}{% set ready.reason='Today complete' %}{% elif states('input_text.rr_skip_day')==now().date().isoformat() or as_timestamp(states('input_datetime.rr_pause_until'),0)>n %}{% set ready.run=false %}{% set ready.reason='Schedule skipped or paused' %}{% elif is_state('input_boolean.rr_hold_home','on') and loc not in ['away','upstairs'] %}{% set ready.run=false %}{% set ready.reason='Waiting for a clear floor after return-to-dock request' %}{% elif not is_state(native.vacuum,'docked') %}{% set ready.run=false %}{% set ready.reason='Robot not docked' %}{% elif states('input_number.rr_failures')|int(0)>= 2 or as_timestamp(states('input_datetime.rr_retry_after'),0)>n %}{% set ready.run=false %}{% set ready.reason='Retry cooldown or retry limit' %}{% endif %}
       {% if permission.required and as_timestamp(states('input_datetime.rr_permission_retry_after'),0)>n %}{% set ready.run=false %}{% set ready.start=as_timestamp(states('input_datetime.rr_permission_retry_after'),0) %}{% set ready.reason='Waiting before asking for permission again' %}{% endif %}
-      {% set postponed=as_timestamp(states('input_datetime.rr_postpone_until'),0) %}
-      {% if postponed>n and ready.start>0 and ready.start<postponed %}{% set ready.start=postponed %}{% endif %}
+      {% set postponed=state_attr('input_datetime.rr_postpone_until','timestamp')|float(0) %}
+      {% if ready.start>0 %}{% set ready.start=[ready.start,fallback,postponed if postponed>n else 0]|max %}{% endif %}
       {% if postponed>n+notice and ready.run %}{% set ready.run=false %}{% set ready.reason='Postponed by request' %}{% endif %}
       {% if not is_state(native.map,floor) %}{% set ready.run=false %}{% set ready.start=0 %}{% set ready.reason='Downstairs map is not selected' %}{% endif %}
       {{ {'run':ready.run,'permission':permission.required,'permission_key':loc~'|'~dog~'|'~state_attr('sensor.personal_location','occupancy_revision')~'|'~state_attr('sensor.dog_location','occupancy_revision'),'phase':ready.target,'reason':ready.reason,'start':ready.start|int,'estimated_minutes':dur.get(ready.target,0)|round(0),'required_battery':ready.needed|round(0),'predicted_start_battery':([100,battery+[0,(ready.start-n)/60]|max*charge]|min)|round(0) if ready.start>0 else battery|round(0)} }}
@@ -156,22 +159,25 @@ rr_next_forecast:
       {% set reason=d.get('reason','Waiting for planner data') %}
       {% set cutoff_time=states('input_datetime.rr_nightly_cutoff') if is_state('input_boolean.rr_timing_initialized','on') and states('input_datetime.rr_nightly_cutoff') not in ['unknown','unavailable',''] else '21:15' %}
       {% set cutoff=as_timestamp(today_at(cutoff_time)) %}
+      {% set morning_time=states(morning_entity) if has_value(morning_entity) else default_morning_start %}
+      {% set opening=today_at(morning_time) %}
+      {% set opening_ts=as_timestamp(opening) %}
       {% set latest=[as_timestamp(today_at('20:00')),cutoff-300]|min %}
       {% set notice=(states('input_number.rr_notice_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}
       {% set away_wait=(states('input_number.rr_away_minutes')|int(5) if is_state('input_boolean.rr_timing_initialized','on') else 5)*60 %}
       {% set battery=states(native.battery)|float(0) %}
       {% set charge=[0.01,states('input_number.rr_charge_rate')|float(0.3)]|max %}
       {% set pause=as_timestamp(states('input_datetime.rr_pause_until'),0) %}
-      {% set postpone=as_timestamp(states('input_datetime.rr_postpone_until'),0) %}
+      {% set postpone=state_attr('input_datetime.rr_postpone_until','timestamp')|float(0) %}
       {% set token=states('input_text.rr_preflight_token') %}
       {% set pending=token not in ['', 'unknown','unavailable'] %}
-      {% set announced=as_timestamp(states('input_datetime.rr_preflight_start'),0) %}
+      {% set announced=state_attr('input_datetime.rr_preflight_start','timestamp')|float(0) %}
       {% set active=states('input_select.rr_phase') not in ['idle','deep_mop_pending','split_mop_pending'] %}
       {% set mins=d.get('estimated_minutes',0)|float(0) %}
-      {% set start=[d.get('start',0)|float(0),n+notice,as_timestamp(today_at('08:00')),pause,postpone,as_timestamp(states('input_datetime.rr_retry_after'),0)]|max %}
+      {% set start=[d.get('start',0)|float(0),n+notice,opening_ts,pause,postpone,as_timestamp(states('input_datetime.rr_retry_after'),0)]|max %}
       {% set need=d.get('required_battery',0)|float(0) %}
       {% set start=[start,n+[0,(need-battery)/charge]|max*60]|max %}
-      {% set valid_notice=pending and announced>=n-60 and announced<latest and announced+(mins+5)*60<=cutoff and announced>=as_timestamp(today_at('08:00')) and announced>=pause and announced>=postpone %}
+      {% set valid_notice=pending and announced>=n-60 and announced<latest and announced+(mins+5)*60<=cutoff and announced>=opening_ts and announced>=pause and announced>=postpone %}
       {% if valid_notice %}{% set start=announced %}{% endif %}
       {% set today_closed=states('input_text.rr_completed_day')==now().date().isoformat() and is_state('input_select.rr_phase','idle') or states('input_text.rr_skip_day')==now().date().isoformat() or states('input_number.rr_failures')|int(0)>= 2 %}
       {% set result=namespace(value={'start':0,'phase':'','estimated_minutes':0,'required_battery':0,'predicted_start_battery':0,'reason':reason,'status':'unavailable'}) %}
@@ -183,11 +189,11 @@ rr_next_forecast:
         {% set perm=states('input_text.rr_preflight_permission_key') not in ['', 'automatic','unknown','unavailable'] if valid_notice else d.get('permission',false) %}
         {% set result.value={'start':start|int,'phase':states('input_text.rr_preflight_phase') if valid_notice else d.get('phase',''),'estimated_minutes':mins,'required_battery':need,'predicted_start_battery':([100,battery+[0,(start-n)/60]|max*charge]|min)|round(0),'reason':reason,'status':'announced' if valid_notice else 'permission' if perm else 'predicted','permission':perm} %}
       {% else %}
-        {% set opening=as_timestamp(today_at('08:00')+timedelta(days=1)) %}
+        {% set tomorrow_opening=as_timestamp(opening+timedelta(days=1)) %}
         {% set end=as_timestamp(today_at(cutoff_time)+timedelta(days=1)) %}
         {% set last=[as_timestamp(today_at('20:00')+timedelta(days=1)),end-300]|min %}
         {% set deadline=end-900 %}
-        {% set earliest=[opening,pause,postpone]|max %}
+        {% set earliest=[tomorrow_opening,pause,postpone]|max %}
         {% set day=((now().date()+timedelta(days=1)-as_datetime(states('input_datetime.rr_cycle_anchor'),default=now()).date()).days%14)+1 %}
         {% set program='deep_vacuum' if day in [3,7,13] else 'combined' if day%2==1 else 'vacuum' %}
         {% set durations={'vacuum':states('input_number.rr_vacuum_minutes')|float(0) or 60,'combined':states('input_number.rr_combined_minutes')|float(0) or 65,'deep_vacuum':states('input_number.rr_deep_vacuum_minutes')|float(0) or 65,'deep_mop':states('input_number.rr_deep_mop_minutes')|float(0) or 75} %}
@@ -211,7 +217,7 @@ rr_next_forecast:
         {% endfor %}
         {% set s=choice.full or choice.partial or earliest %}
         {% if s<last and s+(dur+5)*60<=end %}
-          {% set why='Tomorrow: predicted calendar absence; actual presence and dog location will be checked' if choice.full or choice.partial else 'Tomorrow: no suitable calendar absence; aim for the morning, subject to floor occupancy and permission' %}
+          {% set why='Tomorrow: predicted calendar absence; actual presence and dog location will be checked' if choice.full or choice.partial else 'Tomorrow: no suitable calendar absence; aim for the earliest start, subject to floor occupancy and permission' %}
           {% set result.value={'start':s|int,'phase':program,'estimated_minutes':dur|round(0),'required_battery':need|round(0),'predicted_start_battery':([100,battery+[0,(s-n)/60]|max*charge]|min)|round(0),'reason':why,'status':'forecast','permission':false} %}
         {% else %}
           {% set result.value=dict(result.value,reason='No feasible start today or tomorrow (pause, timing or battery limits)',status='unavailable') %}

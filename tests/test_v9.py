@@ -66,6 +66,7 @@ class V9Tests(unittest.IsolatedAsyncioTestCase):
             registry_id=vacuum.id,
             client=SimpleNamespace(resolve=lambda: SimpleNamespace(duid_slug="test")),
         )
+
     def platform(self, domain):
         platform = EntityPlatform(
             hass=self.hass,
@@ -226,3 +227,46 @@ class V9Tests(unittest.IsolatedAsyncioTestCase):
         await async_setup_time(hass, self.entry)
         await hass.async_block_till_done()
         self.assertEqual(hass.states.get(clock).state, "09:30:00")
+
+    async def test_retry_cooldown_invalidates_an_earlier_announcement(self):
+        hass = self.hass
+        local_zone = ZoneInfo("Europe/Berlin")
+        self.addCleanup(dt_util.set_default_time_zone, dt_util.get_default_time_zone())
+        dt_util.set_default_time_zone(local_zone)
+        now = datetime(2026, 12, 8, 10, tzinfo=local_zone)
+        self.enterContext(patch.object(dt_util, "now", side_effect=lambda: now))
+        retry = now + timedelta(minutes=20)
+        announced = now + timedelta(minutes=10)
+
+        hass.states.async_set("input_boolean.rr_enabled", "on")
+        hass.states.async_set("input_select.rr_phase", "idle")
+        hass.states.async_set("select.rr_missing_selected_map", "Test floor")
+        hass.states.async_set("sensor.rr_missing_battery", "100")
+        hass.states.async_set(self.vacuum.entity_id, "docked")
+        hass.states.async_set("input_number.rr_failures", "1")
+        hass.states.async_set(
+            "input_datetime.rr_retry_after", str(retry.replace(tzinfo=None)),
+            {"timestamp": retry.timestamp()},
+        )
+        hass.states.async_set("input_text.rr_preflight_token", "pending")
+        hass.states.async_set("input_text.rr_preflight_phase", "combined")
+        hass.states.async_set(
+            "input_datetime.rr_preflight_start", str(announced.replace(tzinfo=None)),
+            {"timestamp": announced.timestamp()},
+        )
+        sensors = self.platform("sensor")
+        await sensors.async_add_entities(await async_v9_sensors(hass, self.entry))
+        await hass.async_block_till_done()
+
+        decision = hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
+        forecast = hass.states.get("sensor.rr_next_forecast").attributes["forecast"]
+        self.assertFalse(decision["run"])
+        self.assertEqual(decision["start"], retry.timestamp())
+        self.assertEqual(forecast["start"], (retry + timedelta(minutes=5)).timestamp())
+        self.assertNotEqual(forecast["status"], "announced")
+
+        now = retry
+        hass.states.async_set("sensor.rr_missing_battery", "99")
+        await hass.async_block_till_done()
+        decision = hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
+        self.assertTrue(decision["run"])

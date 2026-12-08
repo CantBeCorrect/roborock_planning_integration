@@ -1,7 +1,7 @@
 {
   "domain": "roborock_intelligent_cleaning",
   "name": "Roborock Intelligent Cleaning",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "config_flow": true,
   "dependencies": [
     "roborock"

@@ -12,11 +12,15 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import probatio as vol
 import yaml
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from PIL import Image
 from roborock.data.v1.v1_code_mappings import RoborockStateCode as State
 from roborock.devices.traits.v1.clean_summary import CleanRecordConverter
+from roborock.devices.traits.v1.home import HomeTrait
+from roborock.devices.traits.v1.map_content import MapContentTrait
+from roborock.roborock_typing import RoborockCommand
 from vacuum_map_parser_roborock.map_data_parser import RoborockBlockType
 
 from custom_components import roborock_intelligent_cleaning as component
@@ -544,6 +548,59 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_map_refresh_updates_only_the_moving_vacuums_active_floor(self):
+        status = SimpleNamespace(state=State.idle, current_map=0, is_locating=0)
+        map_trait = MapContentTrait()
+        home = HomeTrait(status, SimpleNamespace(map_info=None), map_trait, None, None)
+        home._home_map_info = {0: object(), 1: object()}
+        baseline = await map_trait.converter.async_parse_map_content(floor_map())
+        home._home_map_content = {0: baseline, 1: baseline}
+        coordinator = SimpleNamespace(
+            properties_api=SimpleNamespace(home=home, status=status, map_content=map_trait),
+            config_entry=SimpleNamespace(state=ConfigEntryState.LOADED),
+            last_update_success=True,
+            last_home_update=None,
+            async_update_listeners=Mock(),
+        )
+        transport = native.NativeTransport(coordinator)
+        moving_frame = floor_map(pose=True)
+        read_map = AsyncMock(return_value=moving_frame)
+        with patch.object(transport, "_read_map", read_map):
+            await transport.refresh_live_map()
+            read_map.assert_not_awaited()
+
+            status.state = State.cleaning
+            await transport.refresh_live_map()
+            read_map.assert_awaited_once_with(RoborockCommand.GET_MAP_V1)
+            frame = home.home_map_content[0]
+            self.assertEqual(frame.raw_api_response, moving_frame)
+            self.assertIsNotNone(frame.map_data.vacuum_position)
+            self.assertTrue(frame.image_content.startswith(b"\x89PNG"))
+            self.assertIs(home.home_map_content[1], baseline)
+            self.assertIsNotNone(coordinator.last_home_update)
+            coordinator.async_update_listeners.assert_called_once()
+
+            published_at = coordinator.last_home_update
+            await transport.refresh_live_map()
+            self.assertEqual(coordinator.last_home_update, published_at)
+            coordinator.async_update_listeners.assert_called_once()
+
+            read_map.return_value = b"incomplete"
+            with self.assertRaises(ValueError):
+                await transport.refresh_live_map()
+            self.assertIs(home.home_map_content[0], frame)
+            coordinator.async_update_listeners.assert_called_once()
+
+            async def switch_floor(_command):
+                status.current_map = 1
+                return floor_map(pose=True, restricted=True)
+
+            read_map.side_effect = switch_floor
+            await transport.refresh_live_map()
+            self.assertIs(home.home_map_content[0], frame)
+            self.assertIs(home.home_map_content[1], baseline)
+            coordinator.async_update_listeners.assert_called_once()
+
     async def test_room_mapping_requires_known_stable_floor(self):
         for responses in (
             [{}],

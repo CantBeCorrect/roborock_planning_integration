@@ -18,6 +18,7 @@ from roborock.exceptions import RoborockException
 
 from .client import HistoryClient
 from .const import (
+    CONF_FAST_LIVE_MAP,
     CONF_REGISTRY_ID,
     CONF_VACUUM,
     DOMAIN,
@@ -31,6 +32,7 @@ from .coverage_collection import MAX_SAMPLES, CollectionSettings, CoverageCollec
 from .coverage_preview import CoveragePreview, render_remaining_coverage
 from .ledger import RUN_ID_SCHEMA, ZONES_SCHEMA, PassLedger
 from .ledger import schemas as ledger_schemas
+from .live_map import refresh_live_map_while_moving
 from .map_probe import HistoricalRoute, probe
 from .native import BrokerUnavailable, resolve, vacuum_entry
 from .planned_area import (
@@ -552,6 +554,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[Runtime]) ->
         runtimes.pop(entity.id)
         raise
     ledger.resume()
+    if entry.options.get(CONF_FAST_LIVE_MAP):
+        entry.async_create_background_task(
+            hass, refresh_live_map_while_moving(client.resolve), f"{DOMAIN} live map"
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry[Runtime]) -> None:

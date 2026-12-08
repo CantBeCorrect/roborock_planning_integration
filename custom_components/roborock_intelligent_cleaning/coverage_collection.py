@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from roborock.data.v1.v1_code_mappings import RoborockStateCode as State
 from roborock.exceptions import RoborockException
 
-from .client import MAX_MAP_BYTES
+from .const import MAX_MAP_BYTES
 from .coverage import Mode
 from .coverage_preview import CoveragePreview, render_remaining_coverage
 from .planned_area import cached_map, map_layout

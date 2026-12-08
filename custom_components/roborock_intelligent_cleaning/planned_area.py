@@ -20,7 +20,7 @@ from vacuum_map_parser_roborock.map_data_parser import (
     RoborockMapDataParser,
 )
 
-from .client import MAX_MAP_BYTES
+from .const import MAX_MAP_BYTES
 from .coverage import Grid, Zone
 from .map_probe import validate_map_framing
 

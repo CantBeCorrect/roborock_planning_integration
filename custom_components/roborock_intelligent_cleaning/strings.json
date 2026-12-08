@@ -20,10 +20,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "V9 cleaning workflow",
+        "title": "Live map and V9 cleaning workflow",
         "description": "Set the floor used by your V9 package to enable its sensors for this vacuum. Leave the field blank to disable them.",
         "data": {
-          "v9_floor": "V9 floor name"
+          "v9_floor": "V9 floor name",
+          "fast_live_map": "Fast live map refresh"
+        },
+        "data_description": {
+          "fast_live_map": "Request a fresh map every few seconds while the vacuum is moving, using its local server connection."
         }
       }
     },

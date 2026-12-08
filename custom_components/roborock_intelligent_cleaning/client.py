@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.exceptions import HomeAssistantError
 from roborock.data import StatusV2
 
+from .const import MAX_MAP_BYTES
 from .native import NativeTransport
 from .records import (
     detail_page,
@@ -17,8 +18,6 @@ from .records import (
     summary_ids,
     unwrap_object,
 )
-
-MAX_MAP_BYTES = 16 * 1024 * 1024
 
 
 class HistoryClient:

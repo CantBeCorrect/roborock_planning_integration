@@ -6,6 +6,7 @@ call the combined RPC channel, room-name backfill, discovery or session startup.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from ipaddress import ip_address, ip_network
@@ -20,7 +21,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.dt import utcnow
 from roborock.callbacks import decoder_callback
+from roborock.data.v1.v1_code_mappings import RoborockStateCode as State
 from roborock.devices.rpc.v1_channel import RpcChannel, V1Channel
 from roborock.devices.transport.mqtt_channel import MqttChannel
 from roborock.exceptions import RoborockException
@@ -29,7 +32,8 @@ from roborock.protocols.v1_protocol import create_map_response_decoder
 from roborock.roborock_message import RoborockMessageProtocol
 from roborock.roborock_typing import RoborockCommand
 
-from .const import LOGGER
+from .const import LOGGER, MAX_MAP_BYTES
+from .map_probe import validate_map_framing
 
 _LAN_NETWORKS = tuple(
     map(
@@ -58,6 +62,30 @@ _READ_COMMANDS = frozenset(
 _MAP_PROTOCOLS = {
     RoborockMessageProtocol.MAP_RESPONSE_PART,
     RoborockMessageProtocol.MAP_RESPONSE,
+}
+_MOVING_STATES = {
+    State.cleaning,
+    State.spot_cleaning,
+    State.zoned_cleaning,
+    State.segment_cleaning,
+    State.robot_status_mopping,
+    State.clean_mop_cleaning,
+    State.clean_mop_mopping,
+    State.segment_mopping,
+    State.segment_clean_mop_cleaning,
+    State.segment_clean_mop_mopping,
+    State.zoned_mopping,
+    State.zoned_clean_mop_cleaning,
+    State.zoned_clean_mop_mopping,
+    State.returning_home,
+    State.docking,
+    State.going_to_target,
+    State.going_to_wash_the_mop,
+    State.back_to_dock_washing_duster,
+    State.mapping,
+    State.patrol,
+    State.remote_control_active,
+    State.manual_mode,
 }
 
 
@@ -175,7 +203,7 @@ class _LocalBroker:
 
 
 class NativeTransport:
-    """Expose fixed history RPCs over direct LAN or the existing local broker."""
+    """Expose read-only RPCs over direct LAN or the existing local broker."""
 
     def __init__(self, coordinator: RoborockDataUpdateCoordinator) -> None:
         self.coordinator = coordinator
@@ -209,6 +237,62 @@ class NativeTransport:
         )
 
     async def historical_map(self, record_id: int) -> bytes:
+        return await self._read_map(
+            RoborockCommand.GET_CLEAN_RECORD_MAP, {"start_time": record_id}
+        )
+
+    async def refresh_live_map(self) -> None:
+        """Publish a fresh frame to the existing, selected floor's map entities."""
+        coordinator = self.coordinator
+        properties = coordinator.properties_api
+        status = properties.status
+        if (
+            not coordinator.last_update_success
+            or status.state not in _MOVING_STATES
+            or status.is_locating
+            or (flag := status.current_map) is None
+        ):
+            return
+
+        home = properties.home
+        baseline = (home.home_map_content or {}).get(flag)
+        if baseline is None or flag not in (home.home_map_info or {}):
+            return
+
+        raw = await self._read_map(RoborockCommand.GET_MAP_V1)
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_MAP_BYTES:
+            raise ValueError("Live map is missing or exceeded 16 MiB")
+        if raw == baseline.raw_api_response:
+            return
+
+        await asyncio.to_thread(validate_map_framing, raw)
+        content = await properties.map_content.converter.async_parse_map_content(raw)
+        if (
+            not content.image_content
+            or content.map_data is None
+            or content.map_data.vacuum_position is None
+        ):
+            return
+
+        cache = home._home_map_content
+        current = (home.home_map_content or {}).get(flag)
+        if (
+            coordinator.config_entry.state is not ConfigEntryState.LOADED
+            or not coordinator.last_update_success
+            or status.current_map != flag
+            or status.is_locating
+            or cache is None
+            or current is None
+            or current.raw_api_response != baseline.raw_api_response
+        ):
+            return
+
+        # Notify the existing map entities without restarting the core coordinator's poll timer.
+        cache[flag] = content
+        coordinator.last_home_update = utcnow()
+        coordinator.async_update_listeners()
+
+    async def _read_map(self, command: RoborockCommand, params: Any = None) -> bytes:
         channel = self._channel()
         decode_map = create_map_response_decoder(channel._security_data)
 
@@ -222,5 +306,5 @@ class NativeTransport:
         broker._active_client()
         guarded = replace(mqtt, channel=broker, health_manager=None)
         return await RpcChannel(lambda: [guarded], LOGGER).send_command(
-            RoborockCommand.GET_CLEAN_RECORD_MAP, params={"start_time": record_id}
+            command, params=params
         )

@@ -10,6 +10,12 @@ A custom Home Assistant integration that reads cleaning history and map diagnost
 
 Home Assistant compatibility was validated with Home Assistant Core 2026.12.0 and the python-roborock version bundled with it. Keep the built-in Roborock integration enabled. The custom integration reuses its local connection and supports historical map diagnostics when its existing MQTT broker is on the LAN.
 
+## Refresh the live map faster
+
+Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure** and enable **Fast live map refresh** for the vacuum. While it is moving, the integration requests a fresh frame from the existing LAN MQTT connection about every two seconds and updates the active floor's Home Assistant map when a new frame arrives. The switch is off by default.
+
+The native Roborock and Roborock Custom Map image entities both use these frames. Keep your existing map card and calibration. The local server sends map frames in response to requests, so the visible refresh rate depends on how quickly the robot responds.
+
 ## Show a historical route
 
 Download the latest integration from HACS and restart Home Assistant. In **Developer Tools → Actions**, run `roborock_intelligent_cleaning.get_clean_record_map` with the vacuum entity, a record ID from `get_clean_summary`, and `show_image: true`.

@@ -6,7 +6,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from .const import CONF_REGISTRY_ID, CONF_V9_FLOOR, CONF_VACUUM, DOMAIN
+from .const import CONF_FAST_LIVE_MAP, CONF_REGISTRY_ID, CONF_V9_FLOOR, CONF_VACUUM, DOMAIN
 from .native import resolve, vacuum_entry
 from .v9 import active_legacy_sensors
 
@@ -57,7 +57,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class V9OptionsFlow(config_entries.OptionsFlowWithReload):
-    """Attach the single V9 package to a configured vacuum."""
+    """Configure live maps and attach the V9 package to a vacuum."""
 
     async def async_step_init(self, user_input=None):
         errors = {}
@@ -72,7 +72,11 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
             elif floor and active_legacy_sensors(self.hass):
                 errors["base"] = "v9_templates_active"
             else:
-                options = {**self.config_entry.options, CONF_V9_FLOOR: floor}
+                options = {
+                    **self.config_entry.options,
+                    CONF_V9_FLOOR: floor,
+                    CONF_FAST_LIVE_MAP: user_input.get(CONF_FAST_LIVE_MAP, False),
+                }
                 return self.async_create_entry(title="", data=options)
         return self.async_show_form(
             step_id="init",
@@ -85,7 +89,11 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
                                 CONF_V9_FLOOR, ""
                             )
                         },
-                    ): selector.TextSelector()
+                    ): selector.TextSelector(),
+                    vol.Optional(
+                        CONF_FAST_LIVE_MAP,
+                        default=self.config_entry.options.get(CONF_FAST_LIVE_MAP, False),
+                    ): selector.BooleanSelector(),
                 }
             ),
             errors=errors,

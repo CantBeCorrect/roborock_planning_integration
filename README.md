@@ -16,6 +16,8 @@ Open **Settings → Devices & services → Roborock Intelligent Cleaning → Con
 
 The native Roborock and Roborock Custom Map image entities both use these frames. Keep your existing map card and calibration. The local server sends map frames in response to requests, so the visible refresh rate depends on how quickly the robot responds.
 
+Enable **High-contrast map trail** in the same options to draw the vacuum route in ivory with a thin charcoal outline. It works with the native map and with Roborock Custom Map when it uses the standard floor image. A custom floor plan can render its own trail.
+
 ## Show a historical route
 
 Download the latest integration from HACS and restart Home Assistant. In **Developer Tools → Actions**, run `roborock_intelligent_cleaning.get_clean_record_map` with the vacuum entity, a record ID from `get_clean_summary`, and `show_image: true`.

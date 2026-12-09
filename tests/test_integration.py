@@ -28,6 +28,7 @@ from custom_components.roborock_intelligent_cleaning import (
     client,
     ledger,
     map_probe,
+    map_trail,
     native,
 )
 from custom_components.roborock_intelligent_cleaning.coverage import (
@@ -182,6 +183,53 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             blocking=True,
             return_response=True,
         )
+
+    async def test_high_contrast_trail_repaints_cached_maps_and_restores_on_unload(self):
+        raw = floor_map() + block(
+            RoborockBlockType.PATH,
+            struct.pack("<HHHH", 150, 240, 425, 310),
+            struct.pack("<III", 2, 4, 0),
+        )
+        trait = MapContentTrait()
+        original_converter = trait.converter
+        original_frame = await original_converter.async_parse_map_content(raw)
+        trait.raw_api_response = raw
+        trait.image_content = original_frame.image_content
+        trait.map_data = original_frame.map_data
+        self.home._home_map_content = self.home.home_map_content = {0: original_frame}
+        coordinator = self.runtime.client.resolve()
+        coordinator.properties_api.map_content = trait
+        coordinator.config_entry = SimpleNamespace(
+            entry_id="native",
+            state=ConfigEntryState.LOADED,
+            async_on_state_change=lambda _callback: lambda: None,
+        )
+        coordinator.async_update_listeners = Mock()
+        self.hass.config_entries.async_get_entry = lambda _id: coordinator.config_entry
+        unload_callbacks = []
+        self.entry.async_on_unload = unload_callbacks.append
+        self.entry.async_create_background_task = (
+            lambda hass, coro, name: hass.async_create_background_task(coro, name)
+        )
+
+        map_trail.async_enable_high_contrast_trail(self.hass, self.entry)
+        await self.hass.async_block_till_done(wait_background_tasks=True)
+        styled = self.home.home_map_content[0]
+        with Image.open(BytesIO(styled.image_content)) as image:
+            pixels = set(image.get_flattened_data())
+        self.assertIn((250, 247, 237, 255), pixels)
+        self.assertIn((38, 50, 56, 255), pixels)
+        self.assertIn((133, 193, 233, 255), pixels)
+        self.assertEqual(styled.map_data.calibration(), original_frame.map_data.calibration())
+        self.assertEqual(trait.image_content, styled.image_content)
+        coordinator.async_update_listeners.assert_called_once()
+
+        for cleanup in reversed(unload_callbacks):
+            if result := cleanup():
+                await result
+        self.assertIs(trait.converter, original_converter)
+        self.assertEqual(self.home.home_map_content[0].image_content, original_frame.image_content)
+        self.assertEqual(trait.image_content, original_frame.image_content)
 
     def entity(self, item):
         item.hass = self.hass

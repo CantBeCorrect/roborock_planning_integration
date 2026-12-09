@@ -6,7 +6,14 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from .const import CONF_FAST_LIVE_MAP, CONF_REGISTRY_ID, CONF_V9_FLOOR, CONF_VACUUM, DOMAIN
+from .const import (
+    CONF_FAST_LIVE_MAP,
+    CONF_HIGH_CONTRAST_TRAIL,
+    CONF_REGISTRY_ID,
+    CONF_V9_FLOOR,
+    CONF_VACUUM,
+    DOMAIN,
+)
 from .native import resolve, vacuum_entry
 from .v9 import active_legacy_sensors
 
@@ -76,6 +83,7 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
                     **self.config_entry.options,
                     CONF_V9_FLOOR: floor,
                     CONF_FAST_LIVE_MAP: user_input.get(CONF_FAST_LIVE_MAP, False),
+                    CONF_HIGH_CONTRAST_TRAIL: user_input.get(CONF_HIGH_CONTRAST_TRAIL, False),
                 }
                 return self.async_create_entry(title="", data=options)
         return self.async_show_form(
@@ -93,6 +101,10 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
                     vol.Optional(
                         CONF_FAST_LIVE_MAP,
                         default=self.config_entry.options.get(CONF_FAST_LIVE_MAP, False),
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_HIGH_CONTRAST_TRAIL,
+                        default=self.config_entry.options.get(CONF_HIGH_CONTRAST_TRAIL, False),
                     ): selector.BooleanSelector(),
                 }
             ),

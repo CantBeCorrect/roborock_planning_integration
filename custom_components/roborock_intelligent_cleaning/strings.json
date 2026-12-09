@@ -24,10 +24,12 @@
         "description": "Set the floor used by your V9 package to enable its sensors for this vacuum. Leave the field blank to disable them.",
         "data": {
           "v9_floor": "V9 floor name",
-          "fast_live_map": "Fast live map refresh"
+          "fast_live_map": "Fast live map refresh",
+          "high_contrast_trail": "High-contrast map trail"
         },
         "data_description": {
-          "fast_live_map": "Request a fresh map every few seconds while the vacuum is moving, using its local server connection."
+          "fast_live_map": "Request a fresh map every few seconds while the vacuum is moving, using its local server connection.",
+          "high_contrast_trail": "Draw the vacuum trail in ivory with a thin charcoal outline."
         }
       }
     },

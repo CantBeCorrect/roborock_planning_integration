@@ -8,6 +8,7 @@ CONF_VACUUM = "vacuum_entity_id"
 CONF_REGISTRY_ID = "vacuum_registry_id"
 CONF_V9_FLOOR = "v9_floor"
 CONF_FAST_LIVE_MAP = "fast_live_map"
+CONF_HIGH_CONTRAST_TRAIL = "high_contrast_trail"
 V9_EARLIEST_START_ID = "rr_earliest_start"
 DEFAULT_MORNING_START = time(8)
 MAX_MAP_BYTES = 16 * 1024 * 1024

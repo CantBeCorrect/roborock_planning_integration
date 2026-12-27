@@ -12,7 +12,7 @@ Home Assistant compatibility was validated with Home Assistant Core 2026.12.0 an
 
 ## Refresh the live map faster
 
-Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure** and enable **Fast live map refresh** for the vacuum. While it is moving, the integration requests a fresh frame from the existing LAN MQTT connection about every two seconds and updates the active floor's Home Assistant map when a new frame arrives. The switch is off by default.
+Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure → Live map and V9 settings** and enable **Fast live map refresh** for the vacuum. While it is moving, the integration requests a fresh frame from the existing LAN MQTT connection about every two seconds and updates the active floor's Home Assistant map when a new frame arrives. The switch is off by default.
 
 The native Roborock and Roborock Custom Map image entities both use these frames. Keep your existing map card and calibration. The local server sends map frames in response to requests, so the visible refresh rate depends on how quickly the robot responds.
 
@@ -37,10 +37,32 @@ The `roborock_intelligent_cleaning.show_planned_area` action accepts a cached fl
 The optional V9 workflow uses one merged `roborock_automation_v9.yaml` package for the writable helpers, scripts, and automations. The integration owns the nine `sensor.rr_*` entities for cleaning observation, execution status, today's program, the cleaning plan, forecasts, and live timing. The calendar automation reads the configured calendar and sends the forecast to the integration. The dashboard scripts and map refresh automation are included in the merged package.
 
 1. While the robot is idle, turn off `input_boolean.rr_enabled` for the switch. Update the integration, replace the old `roborock_automation_v9.yaml` with the merged package, and remove `roborock_dashboard_support.yaml` from the loaded packages. Update any explicit package includes and restart Home Assistant.
-2. Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure** for the vacuum used by the package. Enter the package's floor name, `First Floor` in the supplied configuration. Only one vacuum can provide the V9 sensors.
+2. Open **Settings → Devices & services → Roborock Intelligent Cleaning → Configure → Live map and V9 settings** for the vacuum used by the package. Enter the package's floor name, `First Floor` in the supplied configuration. Only one vacuum can provide the V9 sensors.
 3. Check that the existing `sensor.rr_*` entities are provided by Roborock Intelligent Cleaning, then re-enable the schedule if you were using it. The integration adopts the old YAML sensors' registry entries so existing entity IDs and dashboard references carry over.
 
 The YAML package retains its vacuum, calendar, presence, map, and notification references. For the integration's history, map previews, and coverage features on their own, leave the V9 floor name blank.
+
+### Configure the cleaning cycle
+
+With the V9 floor configured, open **Configure → Cleaning cycle**. Choose a length from 1 to 366 days and assign **Vacuum and mop in one pass**, **Vacuum only**, or **Rest** to each day. The default uses the existing `input_datetime.rr_cycle_anchor` helper and 14-day pattern. Even days vacuum only. Odd days, including the former deep-clean days 3, 7, and 13, use a single combined pass.
+
+Choose a fixed date or a monthly start such as the second of each month or the first Thursday. You can also choose the last occurrence of a weekday. Day 1 starts at each matching date. The sequence repeats every configured number of days between monthly starts. If there is no match in a month, such as the 31st in April, the cycle continues from the most recent matching date.
+
+Combined runs use a window that fits the full pass. Dog tracker readings that are missing, uncertain, or clear of the cleaning floor do not block an automatic start. A confirmed downstairs reading still requires approval for a run that includes mopping. The planner can finish a legacy follow-up mop that was already queued before the update.
+
+### Edit the cycle from a dashboard
+
+Add these entities to a dashboard after configuring the V9 floor. They use the same saved schedule as **Configure → Cleaning cycle**. Changes apply immediately.
+
+| Entity | Use |
+| --- | --- |
+| `number.rr_cycle_length` | Set the number of days in the cycle. Newly added days default to **Rest**. |
+| `number.rr_cycle_edit_day` | Choose which day to edit. |
+| `select.rr_cycle_program` | Set the program for the chosen day. Its `programs` attribute lists the full cycle in order. |
+| `select.rr_cycle_anchor_type` | Choose the existing helper, a fixed date, a day of the month, or a monthly weekday occurrence. |
+| `date.rr_cycle_start_date` | Set the fixed start date. |
+| `number.rr_cycle_month_day` | Set the day of the month. |
+| `select.rr_cycle_weekday` and `select.rr_cycle_ordinal` | Set the monthly weekday and occurrence, for example **Thursday** and **First**. |
 
 ### Set the earliest start and postpone a run
 

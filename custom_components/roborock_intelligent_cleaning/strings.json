@@ -20,6 +20,13 @@
   "options": {
     "step": {
       "init": {
+        "title": "Roborock Intelligent Cleaning",
+        "menu_options": {
+          "settings": "Live map and V9 settings",
+          "cycle": "Cleaning cycle"
+        }
+      },
+      "settings": {
         "title": "Live map and V9 cleaning workflow",
         "description": "Set the floor used by your V9 package to enable its sensors for this vacuum. Leave the field blank to disable them.",
         "data": {
@@ -31,11 +38,111 @@
           "fast_live_map": "Request a fresh map every few seconds while the vacuum is moving, using its local server connection.",
           "high_contrast_trail": "Draw the vacuum trail in ivory with a thin charcoal outline."
         }
+      },
+      "cycle": {
+        "title": "Cleaning cycle",
+        "data": {
+          "length": "Cycle length in days",
+          "anchor_type": "Cycle start"
+        }
+      },
+      "cycle_anchor": {
+        "title": "Cycle start",
+        "description": "A monthly start resets the cycle to day 1. Months without the selected date or weekday occurrence are skipped.",
+        "data": {
+          "date": "Start date",
+          "day": "Day of the month",
+          "ordinal": "Weekday occurrence",
+          "weekday": "Weekday"
+        }
+      },
+      "cycle_programs": {
+        "title": "Daily cleaning programs",
+        "description": "Choose a program for each day of the cycle."
       }
     },
     "error": {
       "v9_already_configured": "Another vacuum is already providing sensors for the V9 package.",
-      "v9_templates_active": "Replace the old packages and restart Home Assistant before enabling the V9 sensors."
+      "v9_templates_active": "Replace the old packages and restart Home Assistant before enabling the V9 sensors.",
+      "whole_days": "Enter a whole number of days."
+    }
+  },
+  "selector": {
+    "cycle_anchor": {
+      "options": {
+        "helper": "Use the existing V9 cycle start helper",
+        "date": "Fixed calendar date",
+        "month_day": "Day of each month",
+        "month_weekday": "Weekday occurrence each month"
+      }
+    },
+    "cycle_ordinal": {
+      "options": {
+        "1": "First",
+        "2": "Second",
+        "3": "Third",
+        "4": "Fourth",
+        "5": "Fifth",
+        "0": "Last"
+      }
+    },
+    "cycle_weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
+    },
+    "cycle_program": {
+      "options": {
+        "combined": "Vacuum and mop in one pass",
+        "vacuum": "Vacuum only",
+        "rest": "Rest"
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "cycle_anchor": {
+        "state": {
+          "helper": "Use the existing V9 cycle start helper",
+          "date": "Fixed calendar date",
+          "month_day": "Day of each month",
+          "month_weekday": "Weekday occurrence each month"
+        }
+      },
+      "cycle_ordinal": {
+        "state": {
+          "1": "First",
+          "2": "Second",
+          "3": "Third",
+          "4": "Fourth",
+          "5": "Fifth",
+          "0": "Last"
+        }
+      },
+      "cycle_weekday": {
+        "state": {
+          "0": "Monday",
+          "1": "Tuesday",
+          "2": "Wednesday",
+          "3": "Thursday",
+          "4": "Friday",
+          "5": "Saturday",
+          "6": "Sunday"
+        }
+      },
+      "cycle_program": {
+        "state": {
+          "combined": "Vacuum and mop in one pass",
+          "vacuum": "Vacuum only",
+          "rest": "Rest"
+        }
+      }
     }
   }
 }

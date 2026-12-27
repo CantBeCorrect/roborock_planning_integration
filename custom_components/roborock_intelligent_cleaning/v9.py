@@ -8,6 +8,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.event import TrackTemplate, async_track_template_result
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -15,7 +16,15 @@ from homeassistant.helpers.template import Template
 from homeassistant.util.dt import parse_datetime, utcnow
 from homeassistant.util.yaml import load_yaml_dict
 
-from .const import CONF_V9_FLOOR, DEFAULT_MORNING_START, DOMAIN, LOGGER, V9_EARLIEST_START_ID
+from .const import (
+    CONF_V9_FLOOR,
+    DEFAULT_MORNING_START,
+    DOMAIN,
+    LOGGER,
+    SIGNAL_CLEANING_CYCLE,
+    V9_EARLIEST_START_ID,
+)
+from .cycle import CONF_CYCLE, CleaningCycle
 
 POSTPONE_ENTITY = "input_datetime.rr_postpone_until"
 CALENDAR_EVENT = f"{DOMAIN}_v9_calendar_forecast"
@@ -125,7 +134,7 @@ async def async_v9_sensors(hass, entry):
                 )
 
     return [
-        V9Sensor(unique_id, definition, floor, entry.runtime_data.registry_id, duid_slug)
+        V9Sensor(unique_id, definition, floor, entry, duid_slug)
         for unique_id, definition in definitions.items()
     ] + [CalendarForecast()]
 
@@ -136,7 +145,7 @@ class V9Sensor(SensorEntity):
     _attr_should_poll = False
     _attr_available = False
 
-    def __init__(self, unique_id, definition, floor, vacuum_registry_id, duid_slug):
+    def __init__(self, unique_id, definition, floor, entry, duid_slug):
         self._attr_unique_id = unique_id
         self.entity_id = f"sensor.{unique_id}"
         self._attr_name = definition["name"]
@@ -150,11 +159,18 @@ class V9Sensor(SensorEntity):
             self._fields["availability"] = definition["availability"]
         self._variables = {
             "floor": floor,
+            "cycle_program": self._cycle_program,
             "default_morning_start": DEFAULT_MORNING_START.isoformat(),
         }
-        self._vacuum_registry_id = vacuum_registry_id
+        self._entry = entry
+        self._vacuum_registry_id = entry.runtime_data.registry_id
         self._duid_slug = duid_slug
         self._results = {}
+
+    def _cycle_program(self, today, offset, helper_date):
+        return CleaningCycle(self._entry.options.get(CONF_CYCLE, {})).program(
+            today, offset, helper_date
+        )
 
     def _entity_variables(self):
         registry = er.async_get(self.hass)
@@ -182,6 +198,14 @@ class V9Sensor(SensorEntity):
             self._handle_updates,
         )
         self.async_on_remove(self._tracker.async_remove)
+        if any("cycle_program(" in source for source in self._fields.values()):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    SIGNAL_CLEANING_CYCLE.format(self._entry.entry_id),
+                    self._tracker.async_refresh,
+                )
+            )
         if any(
             "native." in source or "morning_entity" in source for source in self._fields.values()
         ):

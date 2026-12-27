@@ -12,7 +12,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 from roborock.exceptions import RoborockException
 
-from .const import SIGNAL_HISTORICAL_ROUTE, SIGNAL_PLANNED_AREA, SIGNAL_RUN_HISTORY
+from .const import CONF_V9_FLOOR, SIGNAL_HISTORICAL_ROUTE, SIGNAL_PLANNED_AREA, SIGNAL_RUN_HISTORY
+from .cycle import ANCHOR_TYPES, PROGRAMS
+from .cycle_controls import CycleControl
 from .planned_area import cached_map_options
 from .records import summary_ids
 
@@ -28,6 +30,84 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ],
         update_before_add=True,
     )
+    if entry.options.get(CONF_V9_FLOOR):
+        async_add_entities(
+            [
+                CycleAnchorType(entry),
+                CycleWeekday(entry),
+                CycleOrdinal(entry),
+                CycleProgram(entry),
+            ]
+        )
+
+
+class CycleSelect(CycleControl, SelectEntity):
+    _domain = "select"
+
+
+class CycleAnchorType(CycleSelect):
+    _attr_unique_id = "rr_cycle_anchor_type"
+    _attr_name = "RR Cycle start rule"
+    _attr_translation_key = "cycle_anchor"
+    _attr_options = list(ANCHOR_TYPES)
+
+    @property
+    def current_option(self):
+        return self._cycle.anchor_type
+
+    async def async_select_option(self, option):
+        anchor = self._settings.get("anchor", {})
+        if option == "date" and "date" not in anchor:
+            anchor = {**anchor, "date": dt_util.now().date().isoformat()}
+        self._update_cycle(anchor_type=option, anchor=anchor)
+
+
+class CycleWeekday(CycleSelect):
+    _attr_unique_id = "rr_cycle_weekday"
+    _attr_name = "RR Cycle weekday"
+    _attr_translation_key = "cycle_weekday"
+    _attr_options = [str(day) for day in range(7)]
+
+    @property
+    def current_option(self):
+        return str(self._cycle.anchor["weekday"])
+
+    async def async_select_option(self, option):
+        self._update_anchor(weekday=int(option))
+
+
+class CycleOrdinal(CycleSelect):
+    _attr_unique_id = "rr_cycle_ordinal"
+    _attr_name = "RR Cycle weekday occurrence"
+    _attr_translation_key = "cycle_ordinal"
+    _attr_options = ["1", "2", "3", "4", "5", "0"]
+
+    @property
+    def current_option(self):
+        return str(self._cycle.anchor["ordinal"])
+
+    async def async_select_option(self, option):
+        self._update_anchor(ordinal=int(option))
+
+
+class CycleProgram(CycleSelect):
+    _attr_unique_id = "rr_cycle_program"
+    _attr_name = "RR Cycle day program"
+    _attr_translation_key = "cycle_program"
+    _attr_options = list(PROGRAMS)
+
+    @property
+    def current_option(self):
+        return self._cycle.programs[self._edit_day - 1]
+
+    @property
+    def extra_state_attributes(self):
+        return {"day": self._edit_day, "programs": list(self._cycle.programs)}
+
+    async def async_select_option(self, option):
+        programs = list(self._cycle.programs)
+        programs[self._edit_day - 1] = option
+        self._update_cycle(programs=programs)
 
 
 class CachedOptionsSelect(SelectEntity):

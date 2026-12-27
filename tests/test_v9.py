@@ -2,16 +2,18 @@
 
 import logging
 import unittest
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from homeassistant import loader
+from homeassistant import data_entry_flow, loader
 from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.button import async_setup_entry as async_setup_buttons
 from homeassistant.components.button import async_unload_entry as async_unload_buttons
+from homeassistant.components import date as date_component
+from homeassistant.components import number, select
 from homeassistant.components.time import async_setup_entry as async_setup_time
 from homeassistant.components.time import async_unload_entry as async_unload_time
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
@@ -27,6 +29,7 @@ from custom_components.roborock_intelligent_cleaning.const import (
     DOMAIN,
     V9_EARLIEST_START_ID,
 )
+from custom_components.roborock_intelligent_cleaning.cycle import CONF_CYCLE, CleaningCycle
 from custom_components.roborock_intelligent_cleaning.v9 import (
     CALENDAR_EVENT,
     POSTPONE_ENTITY,
@@ -270,3 +273,199 @@ class V9Tests(unittest.IsolatedAsyncioTestCase):
         await hass.async_block_till_done()
         decision = hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
         self.assertTrue(decision["run"])
+
+    async def test_cycle_entities_update_schedule_without_reloading(self):
+        hass = self.hass
+        now = datetime(2026, 12, 3, 10, tzinfo=dt_util.get_default_time_zone())
+        self.enterContext(patch.object(dt_util, "now", return_value=now))
+        hass.config.components.add(DOMAIN)
+        self.entry.runtime_data.history_ids = ()
+        self.entry.runtime_data.history_view = None
+        self.entry.runtime_data.planned_area = None
+        hass.states.async_set("input_boolean.rr_enabled", "on")
+        hass.states.async_set("input_select.rr_phase", "idle")
+        hass.states.async_set("select.rr_missing_selected_map", "Test floor")
+        hass.states.async_set("sensor.rr_missing_battery", "100")
+        hass.states.async_set(self.vacuum.entity_id, "docked")
+        sensors = self.platform("sensor")
+        await sensors.async_add_entities(await async_v9_sensors(hass, self.entry))
+        for domain, component in (("number", number), ("select", select), ("date", date_component)):
+            self.assertTrue(await async_setup_component(hass, domain, {}))
+            await component.async_setup_entry(hass, self.entry)
+            self.addAsyncCleanup(component.async_unload_entry, hass, self.entry)
+        await hass.async_block_till_done()
+
+        async def change(entity_id, value):
+            domain = entity_id.split(".", 1)[0]
+            service = "select_option" if domain == "select" else "set_value"
+            field = {"select": "option", "number": "value", "date": "date"}[domain]
+            await hass.services.async_call(
+                domain, service, {"entity_id": entity_id, field: value}, blocking=True
+            )
+            await hass.async_block_till_done()
+
+        self.assertEqual(hass.states.get("number.rr_cycle_length").state, "14")
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            await change("number.rr_cycle_edit_day", 14)
+            await change("number.rr_cycle_length", 7)
+            edit_day = hass.states.get("number.rr_cycle_edit_day")
+            self.assertEqual((edit_day.state, edit_day.attributes["max"]), ("7", 7))
+            await change("date.rr_cycle_start_date", "2026-12-03")
+            await change("number.rr_cycle_month_day", 3)
+            await change("select.rr_cycle_weekday", "3")
+            await change("select.rr_cycle_ordinal", "1")
+            for rule in ("month_weekday", "month_day", "date"):
+                await change("select.rr_cycle_anchor_type", rule)
+                self.assertEqual(hass.states.get("sensor.rr_today_program").state, "combined")
+
+            await change("number.rr_cycle_edit_day", 1)
+            await change("select.rr_cycle_program", "rest")
+            self.assertEqual(hass.states.get("sensor.rr_today_program").state, "rest")
+            decision = hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
+            self.assertEqual((decision["run"], decision["reason"]), (False, "Rest day"))
+            forecast = hass.states.get("sensor.rr_next_forecast").attributes["forecast"]
+            self.assertEqual(forecast["phase"], "vacuum")
+            await change("number.rr_cycle_edit_day", 2)
+            await change("select.rr_cycle_program", "combined")
+            forecast = hass.states.get("sensor.rr_next_forecast").attributes["forecast"]
+            self.assertEqual(forecast["phase"], "combined")
+            reload.assert_not_called()
+
+        await select.async_unload_entry(hass, self.entry)
+        await select.async_setup_entry(hass, self.entry)
+        await hass.async_block_till_done()
+        program = hass.states.get("select.rr_cycle_program")
+        self.assertEqual((program.state, program.attributes["day"]), ("combined", 2))
+        self.assertEqual(program.attributes["programs"][:2], ["rest", "combined"])
+        self.assertEqual(self.entry.options[CONF_CYCLE]["anchor"]["date"], "2026-12-03")
+
+    async def test_cycle_options_apply_to_today_and_tomorrow(self):
+        hass = self.hass
+        flow = hass.config_entries.options
+        menu = await flow.async_init(self.entry.entry_id)
+        self.assertIn("cycle", menu["menu_options"])
+        flow_id = menu["flow_id"]
+        await flow.async_configure(flow_id, {"next_step_id": "cycle"})
+        await flow.async_configure(flow_id, {"length": 7, "anchor_type": "month_weekday"})
+        form = await flow.async_configure(flow_id, {"weekday": "3", "ordinal": "1"})
+        self.assertEqual(list(map(str, form["data_schema"].schema)), [
+            "Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Day 7",
+        ])
+        self.assertEqual(form["data_schema"]({})["Day 3"], "combined")
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await flow.async_configure(
+                flow_id, {"Day 1": "rest", "Day 2": "combined"}
+            )
+        self.assertEqual(result["type"], data_entry_flow.FlowResultType.CREATE_ENTRY)
+        reload.assert_called_once_with(self.entry.entry_id)
+        self.assertEqual(self.entry.options[CONF_V9_FLOOR], "Test floor")
+        self.assertEqual(self.entry.options[CONF_CYCLE]["anchor"], {"weekday": 3, "ordinal": 1})
+
+        local_zone = dt_util.get_default_time_zone()
+        # First Thursday. Day 1 is rest and day 2 is a combined pass.
+        now = datetime(2026, 12, 3, 10, tzinfo=local_zone)
+        self.enterContext(patch.object(dt_util, "now", return_value=now))
+        hass.states.async_set("input_boolean.rr_enabled", "on")
+        hass.states.async_set("input_select.rr_phase", "idle")
+        hass.states.async_set("select.rr_missing_selected_map", "Test floor")
+        hass.states.async_set("sensor.rr_missing_battery", "100")
+        hass.states.async_set(self.vacuum.entity_id, "docked")
+        sensors = self.platform("sensor")
+        await sensors.async_add_entities(await async_v9_sensors(hass, self.entry))
+        await hass.async_block_till_done()
+
+        self.assertEqual(hass.states.get("sensor.rr_today_program").state, "rest")
+        decision = hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
+        self.assertEqual((decision["run"], decision["reason"]), (False, "Rest day"))
+        forecast = hass.states.get("sensor.rr_next_forecast").attributes["forecast"]
+        self.assertEqual(forecast["phase"], "combined")
+        self.assertEqual(forecast["start"], now.replace(day=4, hour=8).timestamp())
+
+    async def test_combined_pass_with_short_calendar_windows_and_unavailable_dog(self):
+        hass = self.hass
+        now = datetime(2026, 12, 8, 10, tzinfo=dt_util.get_default_time_zone())
+        self.enterContext(patch.object(dt_util, "now", return_value=now))
+        n = now.timestamp()
+        hass.states.async_set("input_boolean.rr_enabled", "on")
+        hass.states.async_set("input_select.rr_phase", "idle")
+        # Cycle day 3 used to schedule a deep vacuum followed by a mop.
+        hass.states.async_set("input_datetime.rr_cycle_anchor", "2026-12-06")
+        hass.states.async_set("select.rr_missing_selected_map", "Test floor")
+        hass.states.async_set("sensor.rr_missing_battery", "100")
+        hass.states.async_set(self.vacuum.entity_id, "docked")
+        hass.states.async_set("sensor.personal_location", "away", {"confirmed_since": n - 600})
+        hass.states.async_set("sensor.dog_location", "unavailable")
+        sensors = self.platform("sensor")
+        await sensors.async_add_entities(await async_v9_sensors(hass, self.entry))
+        await hass.async_block_till_done()
+
+        def decision():
+            return hass.states.get("sensor.rr_cleaning_plan").attributes["decision"]
+
+        self.assertEqual(hass.states.get("sensor.rr_today_program").state, "combined")
+        self.assertEqual(
+            (decision()["phase"], decision()["run"], decision()["permission"]),
+            ("combined", True, False),
+        )
+
+        hass.states.async_set("sensor.dog_location", "downstairs", {"confirmed_since": n - 180})
+        await hass.async_block_till_done()
+        self.assertTrue(decision()["permission"])
+        self.assertEqual(decision()["phase"], "combined")
+
+        hass.states.async_set("sensor.dog_location", "unknown")
+        await hass.async_block_till_done()
+        self.assertFalse(decision()["permission"])
+
+        hass.bus.async_fire(
+            CALENDAR_EVENT,
+            {
+                "status": "rules",
+                "windows": [
+                    {"start": n - 600, "end": n + 65 * 60, "event_start": n - 600, "confidence": "high"},
+                    {"start": n + 120 * 60, "end": n + 185 * 60, "event_start": n + 120 * 60, "confidence": "high"},
+                ],
+                "ai_key": "",
+                "classes": [],
+                "last_attempt": n,
+                "updated": n,
+            },
+        )
+        await hass.async_block_till_done()
+        self.assertEqual(
+            (decision()["phase"], decision()["run"], decision()["start"]),
+            ("combined", False, 0),
+        )
+
+
+class CycleTests(unittest.TestCase):
+    def test_fixed_anchor_and_calendar_reset(self):
+        programs = ["combined", "rest", "vacuum"]
+        fixed = CleaningCycle({
+            "programs": programs, "anchor_type": "date", "anchor": {"date": "2027-01-02"},
+        })
+        second = CleaningCycle({
+            "programs": programs, "anchor_type": "month_day", "anchor": {"day": 2},
+        })
+        self.assertEqual(fixed.program(date(2027, 1, 2), 3, None), "combined")
+        self.assertEqual(second.program(date(2027, 2, 1), 0, None), "combined")
+        self.assertEqual(second.program(date(2027, 2, 1), 1, None), "combined")
+
+    def test_missing_monthly_dates_and_last_weekday(self):
+        programs = ["combined", "rest", "vacuum"]
+        month_end = CleaningCycle({
+            "programs": programs, "anchor_type": "month_day", "anchor": {"day": 31},
+        })
+        fifth_thursday = CleaningCycle({
+            "programs": programs,
+            "anchor_type": "month_weekday",
+            "anchor": {"weekday": 3, "ordinal": 5},
+        })
+        last_thursday = CleaningCycle({
+            "programs": programs,
+            "anchor_type": "month_weekday",
+            "anchor": {"weekday": 3, "ordinal": 0},
+        })
+        self.assertEqual(month_end.program(date(2027, 2, 1), 0, None), "rest")
+        self.assertEqual(fifth_thursday.program(date(2027, 1, 28), 0, None), "rest")
+        self.assertEqual(last_thursday.program(date(2027, 1, 28), 0, None), "combined")

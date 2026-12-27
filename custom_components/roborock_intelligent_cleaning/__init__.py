@@ -47,7 +47,15 @@ from .planned_area import (
 from .records import MAX_SUMMARY_IDS, timestamp
 from .v9 import register_schedule_actions
 
-PLATFORMS = [Platform.SENSOR, Platform.IMAGE, Platform.SELECT, Platform.TIME, Platform.BUTTON]
+PLATFORMS = [
+    Platform.SENSOR,
+    Platform.IMAGE,
+    Platform.SELECT,
+    Platform.TIME,
+    Platform.BUTTON,
+    Platform.NUMBER,
+    Platform.DATE,
+]
 _SERVICE_TIMEOUT = 55
 
 

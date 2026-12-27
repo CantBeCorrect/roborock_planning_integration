@@ -5,6 +5,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FAST_LIVE_MAP,
@@ -14,6 +15,7 @@ from .const import (
     CONF_VACUUM,
     DOMAIN,
 )
+from .cycle import ANCHOR_TYPES, CONF_CYCLE, MAX_CYCLE_DAYS, PROGRAMS, CleaningCycle
 from .native import resolve, vacuum_entry
 from .v9 import active_legacy_sensors
 
@@ -64,9 +66,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class V9OptionsFlow(config_entries.OptionsFlowWithReload):
-    """Configure live maps and attach the V9 package to a vacuum."""
+    """Configure live maps and the V9 cleaning workflow."""
 
     async def async_step_init(self, user_input=None):
+        menu = ["settings"]
+        if self.config_entry.options.get(CONF_V9_FLOOR):
+            menu.append("cycle")
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_settings(self, user_input=None):
         errors = {}
         if user_input is not None:
             floor = user_input.get(CONF_V9_FLOOR, "").strip()
@@ -87,7 +95,7 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
                 }
                 return self.async_create_entry(title="", data=options)
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
                     vol.Optional(
@@ -109,4 +117,110 @@ class V9OptionsFlow(config_entries.OptionsFlowWithReload):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_cycle(self, user_input=None):
+        saved = self.config_entry.options.get(CONF_CYCLE, {})
+        self._cycle = CleaningCycle(saved)
+        self._anchor = dict(saved.get("anchor", {}))
+        errors = {}
+        if user_input is not None:
+            length = user_input["length"]
+            if not float(length).is_integer():
+                errors["length"] = "whole_days"
+            else:
+                self._length = int(length)
+                self._anchor_type = user_input["anchor_type"]
+                if self._anchor_type == "helper":
+                    return await self.async_step_cycle_programs()
+                return await self.async_step_cycle_anchor()
+        return self.async_show_form(
+            step_id="cycle",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("length", default=len(self._cycle.programs)): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1, max=MAX_CYCLE_DAYS, step=1, mode=selector.NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Required(
+                        "anchor_type", default=saved.get("anchor_type", "helper")
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=list(ANCHOR_TYPES), translation_key="cycle_anchor"
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_cycle_anchor(self, user_input=None):
+        if user_input is not None:
+            self._anchor.update(
+                {key: value if key == "date" else int(value) for key, value in user_input.items()}
+            )
+            return await self.async_step_cycle_programs()
+
+        if self._anchor_type == "date":
+            fields = {
+                vol.Required(
+                    "date", default=self._anchor.get("date", dt_util.now().date().isoformat())
+                ): selector.DateSelector()
+            }
+        elif self._anchor_type == "month_day":
+            fields = {
+                vol.Required("day", default=str(self._anchor.get("day", 1))): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[str(day) for day in range(1, 32)])
+                )
+            }
+        else:
+            fields = {
+                vol.Required(
+                    "ordinal", default=str(self._anchor.get("ordinal", 1))
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["1", "2", "3", "4", "5", "0"],
+                        translation_key="cycle_ordinal",
+                    )
+                ),
+                vol.Required(
+                    "weekday", default=str(self._anchor.get("weekday", 0))
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[str(day) for day in range(7)],
+                        translation_key="cycle_weekday",
+                    )
+                ),
+            }
+        return self.async_show_form(step_id="cycle_anchor", data_schema=vol.Schema(fields))
+
+    async def async_step_cycle_programs(self, user_input=None):
+        days = [f"Day {day}" for day in range(1, self._length + 1)]
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={
+                    **self.config_entry.options,
+                    CONF_CYCLE: {
+                        **self.config_entry.options.get(CONF_CYCLE, {}),
+                        "anchor_type": self._anchor_type,
+                        "anchor": self._anchor,
+                        "programs": [user_input[day] for day in days],
+                    },
+                },
+            )
+        program = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(PROGRAMS), translation_key="cycle_program"
+            )
+        )
+        return self.async_show_form(
+            step_id="cycle_programs",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(day, default=default): program
+                    for day, default in zip(days, self._cycle.resize(self._length), strict=True)
+                }
+            ),
         )
